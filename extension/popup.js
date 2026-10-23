@@ -4,11 +4,45 @@ const statusElement = document.querySelector('#status');
 const summaryElement = document.querySelector('#summary');
 const captureCountsElement = document.querySelector('#capture-counts');
 const completenessElement = document.querySelector('#completeness');
+const mediaReportElement = document.querySelector('#media-report');
+const mediaReportText = document.querySelector('#media-report-text');
+const copyMediaReportButton = document.querySelector('#copy-media-report');
+const mediaReportStatus = document.querySelector('#media-report-status');
+const studioAccessElement = document.querySelector('#studio-access');
+const grantStudioAccessButton = document.querySelector('#grant-studio-access');
 const importUrl = 'http://127.0.0.1:8787/api/rubrics/import';
 const directionsImportUrl = 'http://127.0.0.1:8787/api/rubrics/directions/import';
 const discussionSubmissionUrl = 'http://127.0.0.1:8787/api/discussions/submission';
 const activeCourseUrl = 'http://127.0.0.1:8787/api/courses/active';
 let activeCourse = null;
+// Optional origins the last Studio capture needs; only ever ones declared in the manifest.
+let pendingStudioOrigins = [];
+const COPY_LABEL_RESET_MS = 1500;
+// Matches the press-flash animation length in popup.html.
+const FLASH_DURATION_MS = 240;
+const PRESSABLE_SELECTOR = 'button, input[type="button"], input[type="submit"], [role="button"]';
+const COPY_REPORT_LABEL = copyMediaReportButton.textContent;
+const flashTimers = new WeakMap();
+let copyLabelTimer = 0;
+
+function isEnabledControl(control) {
+  return !control.matches(':disabled') && control.getAttribute('aria-disabled') !== 'true';
+}
+
+// Same behaviour as src/client/press-feedback.ts; the popup has no bundler to share it.
+function flashControl(control) {
+  clearTimeout(flashTimers.get(control));
+  control.removeAttribute('data-press-flash');
+  void control.offsetWidth;
+  control.setAttribute('data-press-flash', '');
+  flashTimers.set(control, setTimeout(() => control.removeAttribute('data-press-flash'), FLASH_DURATION_MS));
+}
+
+function showCopyResult(copied) {
+  copyMediaReportButton.textContent = copied ? 'Copied' : 'Copy failed';
+  clearTimeout(copyLabelTimer);
+  copyLabelTimer = setTimeout(() => { copyMediaReportButton.textContent = COPY_REPORT_LABEL; }, COPY_LABEL_RESET_MS);
+}
 
 function setStatus(message, kind = '') {
   statusElement.textContent = message;
@@ -19,13 +53,15 @@ const MODE_STORAGE_KEY = 'captureMode';
 const MODE_LABELS = {
   both: 'rubric and discussion entries',
   rubric: 'the rubric only',
-  discussion: 'discussion entries only'
+  discussion: 'discussion entries only',
+  video: 'the introduction video'
 };
+const MODES = new Set(Object.keys(MODE_LABELS));
 
 function selectedMode() {
   const checked = document.querySelector('input[name="capture-mode"]:checked');
   const value = checked?.value;
-  return value === 'rubric' || value === 'discussion' ? value : 'both';
+  return MODES.has(value) ? value : 'both';
 }
 
 // Only the chosen mode is remembered. No captured content is ever stored here.
@@ -36,7 +72,7 @@ function restoreMode() {
   } catch {
     stored = null;
   }
-  if (stored !== 'rubric' && stored !== 'discussion' && stored !== 'both') return;
+  if (!MODES.has(stored)) return;
   const option = document.querySelector(`input[name="capture-mode"][value="${stored}"]`);
   if (option) option.checked = true;
 }
@@ -50,7 +86,12 @@ function persistMode() {
 }
 
 function clearSummary() {
+  studioAccessElement.hidden = true;
+  pendingStudioOrigins = [];
   summaryElement.hidden = true;
+  mediaReportElement.hidden = true;
+  mediaReportText.value = '';
+  mediaReportStatus.textContent = '';
   captureCountsElement.textContent = '';
   completenessElement.textContent = '';
   completenessElement.className = '';
@@ -129,12 +170,17 @@ async function refreshActiveCourse() {
   return course;
 }
 
+async function activeCanvasTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || !/^https?:/.test(tab.url || '')) {
+    throw new Error('Open a Canvas assignment or SpeedGrader page first.');
+  }
+  return tab;
+}
+
 async function captureActiveTab(mode) {
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id || !/^https?:/.test(tab.url || '')) {
-      throw new Error('Open a Canvas assignment or SpeedGrader page first.');
-    }
+    const tab = await activeCanvasTab();
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files: ['canvas-rubric-parser.js']
@@ -320,12 +366,85 @@ void refreshActiveCourse().catch((error) => {
   setStatus(error instanceof Error ? error.message : 'Select a course in the local application.', 'warning');
 });
 
+function showMediaReport(report) {
+  if (!report) return;
+  mediaReportText.value = report;
+  mediaReportStatus.textContent = '';
+  mediaReportElement.hidden = false;
+}
+
+async function captureIntroVideo() {
+  const selectedCourse = await refreshActiveCourse();
+  const tab = await activeCanvasTab();
+  const outcome = await globalThis.introVideoPopup.run({
+    tabId: tab.id,
+    courseToken: selectedCourse.token,
+    setStatus: (message) => setStatus(message)
+  });
+  setStatus(outcome.message, outcome.ok ? 'success' : 'error');
+  showMediaReport(outcome.report);
+  showStudioAccess(outcome);
+}
+
+function showStudioAccess(outcome) {
+  const declared = chrome.runtime.getManifest().optional_host_permissions || [];
+  pendingStudioOrigins = outcome.outcome === 'needs-permission' && Array.isArray(outcome.origins)
+    ? outcome.origins.filter((origin) => declared.includes(origin))
+    : [];
+  studioAccessElement.hidden = pendingStudioOrigins.length === 0;
+}
+
+// chrome.permissions.request must be the first await so Chrome still sees the click.
+grantStudioAccessButton.addEventListener('click', async () => {
+  const origins = pendingStudioOrigins;
+  let granted = false;
+  try {
+    granted = await chrome.permissions.request({ origins });
+  } catch (error) {
+    setStatus(`Chrome could not ask for Canvas Studio access (${error instanceof Error ? error.name : 'error'}). Use Upload video instead.`, 'error');
+    return;
+  }
+  if (!granted) {
+    setStatus('Canvas Studio access was not allowed, so Studio videos cannot be captured. Use Upload video instead.', 'error');
+    return;
+  }
+  studioAccessElement.hidden = true;
+  captureButton.disabled = true;
+  clearSummary();
+  setStatus('Canvas Studio access allowed. Capturing again… If this popup closed, open it again and select Capture and import.');
+  try {
+    await captureIntroVideo();
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : 'Capture failed.', 'error');
+  } finally {
+    captureButton.disabled = !activeCourse;
+  }
+});
+
+copyMediaReportButton.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(mediaReportText.value);
+    mediaReportStatus.textContent = 'Report copied.';
+    showCopyResult(true);
+  } catch {
+    mediaReportText.select();
+    mediaReportStatus.textContent = 'Select the text and copy it manually.';
+    showCopyResult(false);
+  }
+});
+
+document.addEventListener('click', (event) => {
+  const control = event.target instanceof Element ? event.target.closest(PRESSABLE_SELECTOR) : null;
+  if (control instanceof HTMLElement && isEnabledControl(control)) flashControl(control);
+}, true);
+
 captureButton.addEventListener('click', async () => {
   captureButton.disabled = true;
   clearSummary();
   setStatus(`Reading ${MODE_LABELS[selectedMode()]} from this page…`);
   try {
-    await captureAndImport();
+    if (selectedMode() === 'video') await captureIntroVideo();
+    else await captureAndImport();
   } catch (error) {
     setStatus(error instanceof Error ? error.message : 'Capture failed.', 'error');
   } finally {

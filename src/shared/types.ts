@@ -147,11 +147,97 @@ export interface GradeCriterionResult {
   criterionId: string;
   suggestedRating: string;
   suggestedPoints: number;
+  /** Student-facing comment; pre-fills approvedExplanation. */
   explanation: string;
+  /** Professor-only note; "" when nothing is flagged. Never part of the Canvas comment. */
+  reviewNote: string;
   evidence: string[];
   confidence: number;
   reviewRequired: boolean;
   approvedRating: string;
   approvedPoints: number;
   approvedExplanation: string;
+}
+
+/** Whether a final paper took one earlier feedback point on board. */
+export type IncorporationStatus = "addressed" | "partly_addressed" | "not_addressed";
+
+/**
+ * One earlier feedback point assessed against a final paper. Professor-only:
+ * shown in the Feedback incorporation panel and never part of a Canvas comment.
+ */
+export interface FeedbackIncorporationItem {
+  earlierPoint: string;
+  status: IncorporationStatus;
+  note: string;
+}
+
+/**
+ * What a grading run did with earlier saved feedback. `requested` is true only
+ * for a Final paper run. Professor-only, never part of a Canvas comment.
+ */
+export interface PriorFeedbackSummary {
+  requested: boolean;
+  runCount: number;
+  found: boolean;
+  /** The earlier runs whose feedback was used, newest first, so the professor can see what the paper was compared with. */
+  runs: PriorFeedbackRunLabel[];
+  /** Backend that wrote the review; the panel adds a caveat for the local model. */
+  backend: GradingBackend;
+}
+
+/** Identifies one earlier saved run by assignment and date only (no student name). */
+export interface PriorFeedbackRunLabel {
+  assignmentTitle: string;
+  /** YYYY-MM-DD. */
+  gradedOn: string;
+}
+
+/** Where an introduction video came from. Never includes a URL or file name. */
+export type IntroVideoSourceKind = "upload" | "media-object" | "media-attachment" | "file" | "direct" | "studio";
+
+export interface IntroVideoComponentStatus {
+  available: boolean;
+  reason: string | null;
+}
+
+export interface IntroVideoStatus {
+  /** True when ffmpeg, the transcriber, and the Ollama model are all available. */
+  ready: boolean;
+  ffmpeg: IntroVideoComponentStatus;
+  transcriber: IntroVideoComponentStatus & { model: string };
+  ollama: { available: boolean; model: string; modelAvailable: boolean };
+  maxBytes: number;
+  maxDurationSeconds: number;
+  acceptedExtensions: string[];
+  captureTtlMinutes: number;
+}
+
+/** Metadata for a SpeedGrader capture waiting in a temp folder. No media content. */
+export interface StagedIntroVideo {
+  bytes: number;
+  durationSeconds: number | null;
+  contentType: string;
+  sourceKind: IntroVideoSourceKind;
+  capturedAt: string;
+  expiresAt: string;
+}
+
+export interface IntroVideoTimings {
+  probeMs: number;
+  extractMs: number;
+  transcribeMs: number;
+  replyMs: number;
+  totalMs: number;
+}
+
+/** Returned once and held only in browser memory; the server keeps none of it. */
+export interface IntroVideoResult {
+  transcript: string;
+  reply: string;
+  model: string;
+  transcriberModel: string;
+  durationSeconds: number;
+  transcriptTruncatedForReply: boolean;
+  timings: IntroVideoTimings;
 }

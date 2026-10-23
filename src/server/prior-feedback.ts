@@ -1,4 +1,4 @@
-import type { GradingBackend } from "../shared/types.js";
+import type { GradingBackend, PriorFeedbackRunLabel } from "../shared/types.js";
 import { config } from "./config.js";
 import { getDatabase } from "./db.js";
 import { writeStructuredLog } from "./logger.js";
@@ -7,14 +7,14 @@ export interface PriorFeedbackBlock {
   text: string;
   runCount: number;
   truncated: boolean;
+  /** The runs in `text`, newest first. */
+  runs: PriorFeedbackRunLabel[];
 }
 
 export interface PriorFeedbackInput {
   courseId: string;
   pseudonym: string;
   backend: GradingBackend;
-  /** The assignment being graded now, excluded so a run never sees its own feedback. */
-  excludeAssignmentId: string | null;
 }
 
 type PriorRun = {
@@ -42,8 +42,13 @@ function budgetFor(backend: GradingBackend): number {
     : config.priorFeedbackMaxChars;
 }
 
+function labelFor(run: PriorRun): PriorFeedbackRunLabel {
+  return { assignmentTitle: run.assignmentTitle ?? "Untitled assignment", gradedOn: run.createdAt.slice(0, 10) };
+}
+
 function formatRun(run: PriorRun, criteria: PriorCriterion[], perCriterionChars: number): string {
-  const header = `Assignment "${run.assignmentTitle ?? "Untitled assignment"}" (graded ${run.createdAt.slice(0, 10)}):`;
+  const { assignmentTitle, gradedOn } = labelFor(run);
+  const header = `Assignment "${assignmentTitle}" (graded ${gradedOn}):`;
   const lines = criteria.map((criterion) => {
     const name = criterion.criterionName ?? "Unnamed criterion";
     const explanation = criterion.approvedExplanation.trim().slice(0, perCriterionChars);
@@ -52,20 +57,21 @@ function formatRun(run: PriorRun, criteria: PriorCriterion[], perCriterionChars:
   return [header, ...lines].join("\n");
 }
 
-async function fetchRuns(
-  courseId: string,
-  pseudonym: string,
-  excludeAssignmentId: string | null
-): Promise<PriorRun[]> {
+/**
+ * Newest non-final runs for this student in this course, on any assignment.
+ * Drafts of the assignment being graded are included; runs saved as final papers
+ * are not. The run being graded is saved after the model call, so it never sees itself.
+ */
+async function fetchRuns(courseId: string, pseudonym: string): Promise<PriorRun[]> {
   const database = getDatabase();
   if (!database) return [];
   const runs = await database.query(`SELECT gr.id, gr.created_at::text AS "createdAt",
       a.title AS "assignmentTitle"
     FROM grading_runs gr JOIN students s ON s.id = gr.student_id
     JOIN assignments a ON a.id = gr.assignment_id
-    WHERE gr.course_id = $1 AND s.pseudonym = $2 AND ($4::uuid IS NULL OR gr.assignment_id <> $4)
+    WHERE gr.course_id = $1 AND s.pseudonym = $2 AND gr.is_final = false
     ORDER BY gr.created_at DESC LIMIT $3`,
-  [courseId, pseudonym, config.priorFeedbackRunLimit, excludeAssignmentId]);
+  [courseId, pseudonym, config.priorFeedbackRunLimit]);
   return runs.rows as PriorRun[];
 }
 
@@ -93,9 +99,9 @@ async function fetchCriteria(runIds: string[]): Promise<Map<string, PriorCriteri
  */
 function assemble(runs: PriorRun[], criteriaByRun: Map<string, PriorCriterion[]>, budget: number): PriorFeedbackBlock {
   const sections: string[] = [];
+  const usedRuns: PriorFeedbackRunLabel[] = [];
   let used = 0;
   let truncated = false;
-  let runCount = 0;
   for (const run of runs) {
     const criteria = criteriaByRun.get(run.id) ?? [];
     if (!criteria.length) continue;
@@ -109,24 +115,26 @@ function assemble(runs: PriorRun[], criteriaByRun: Map<string, PriorCriterion[]>
       break;
     }
     sections.push(section);
+    usedRuns.push(labelFor(run));
     used += section.length;
-    runCount += 1;
   }
-  return { text: sections.join("\n\n").trim(), runCount, truncated };
+  return { text: sections.join("\n\n").trim(), runCount: usedRuns.length, truncated, runs: usedRuns };
 }
 
 /**
- * Loads the grader's own previously saved feedback for this student on the
- * course's *other* assignments. Returns null whenever there is nothing to inject,
- * including when the budget is zero, the database is absent, or a query fails —
- * grading must never fail because prior feedback is unavailable.
+ * Loads the grader's own previously saved feedback for this student in this
+ * course, including drafts of the assignment being graded and excluding runs
+ * saved as final papers. Called only for Final paper grading. Returns null
+ * whenever there is nothing to inject, including when the budget is zero, the
+ * database is absent, or a query fails — grading must never fail because prior
+ * feedback is unavailable.
  */
 export async function loadPriorFeedback(input: PriorFeedbackInput): Promise<PriorFeedbackBlock | null> {
   const budget = budgetFor(input.backend);
   if (budget <= 0) return null;
   if (!getDatabase()) return null;
   try {
-    const runs = await fetchRuns(input.courseId, input.pseudonym, input.excludeAssignmentId);
+    const runs = await fetchRuns(input.courseId, input.pseudonym);
     if (!runs.length) return null;
     const criteriaByRun = await fetchCriteria(runs.map((run) => run.id));
     const block = assemble(runs, criteriaByRun, budget);

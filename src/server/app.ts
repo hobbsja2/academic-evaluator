@@ -9,6 +9,7 @@ import { extractionRouter } from "./extraction.js";
 import { gradingRouter } from "./grading.js";
 import { healthRouter } from "./health.js";
 import { notFound, safeErrorHandler } from "./errors.js";
+import { introVideoRouter } from "./intro-video.js";
 import { rostersRouter } from "./rosters.js";
 import { rubricsRouter } from "./rubrics.js";
 
@@ -46,6 +47,7 @@ app.use("/api/rosters", rostersRouter);
 app.use("/api/rubrics", rubricsRouter);
 app.use("/api/documents", extractionRouter);
 app.use("/api/grading", gradingRouter);
+app.use("/api/discussions/intro-video", introVideoRouter);
 app.use("/api/discussions", discussionsRouter);
 app.use("/api/announcements", announcementsRouter);
 app.use("/api/attachments", attachmentsRouter);

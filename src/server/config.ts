@@ -1,4 +1,7 @@
 import "dotenv/config";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import ffmpegStatic from "ffmpeg-static";
 import { z } from "zod";
 
 const defaultLibreOffice = process.platform === "win32"
@@ -31,7 +34,32 @@ const envSchema = z.object({
   RETENTION_INTERVAL_MS: z.coerce.number().int().min(60_000).max(86_400_000).default(6 * 60 * 60 * 1000),
   RETENTION_RETRY_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(3),
   RETENTION_RETRY_BACKOFF_MS: z.coerce.number().int().min(1_000).max(600_000).default(5_000),
-  RETENTION_RECOVERY_DELAY_MS: z.coerce.number().int().min(60_000).max(21_600_000).default(15 * 60 * 1000)
+  RETENTION_RECOVERY_DELAY_MS: z.coerce.number().int().min(60_000).max(21_600_000).default(15 * 60 * 1000),
+  // Introduction video feedback. Everything below runs on this machine only.
+  // Overrides the bundled ffmpeg-static binary.
+  FFMPEG_PATH: z.string().trim().min(1).optional(),
+  // Python interpreter of the project venv created by npm run setup:transcriber.
+  TRANSCRIBER_PYTHON: z.string().trim().min(1).optional(),
+  // faster-whisper model name; the pattern keeps it a plain folder name (no path traversal).
+  TRANSCRIBER_MODEL: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,40}$/).default("small.en"),
+  // Folder holding one sub-folder per downloaded model.
+  TRANSCRIBER_MODEL_DIR: z.string().trim().min(1).default("models/whisper"),
+  // Beam search width: 1 is fastest, 5 is most accurate.
+  TRANSCRIBER_BEAM_SIZE: z.coerce.number().int().min(1).max(5).default(5),
+  // CPU threads for speech-to-text; 0 lets the library choose.
+  TRANSCRIBER_THREADS: z.coerce.number().int().min(0).max(64).default(0),
+  TRANSCRIBER_TIMEOUT_MS: z.coerce.number().int().min(60_000).max(3_600_000).default(900_000),
+  FFMPEG_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(1_800_000).default(300_000),
+  // Largest accepted upload or SpeedGrader capture, in bytes (default 300 MiB).
+  INTRO_VIDEO_MAX_BYTES: z.coerce.number().int().min(1_048_576).max(2_147_483_648).default(314_572_800),
+  INTRO_VIDEO_MAX_DURATION_SECONDS: z.coerce.number().int().min(60).max(3_600).default(900),
+  // Upper bound on the whole streamed reply call, model load included.
+  INTRO_VIDEO_REPLY_TIMEOUT_MS: z.coerce.number().int().min(30_000).max(1_800_000).default(600_000),
+  INTRO_VIDEO_NUM_CTX: z.coerce.number().int().min(2_048).max(32_768).default(4_096),
+  // Transcript characters placed in the reply prompt (~2.7k tokens at the default).
+  INTRO_VIDEO_TRANSCRIPT_PROMPT_CHARS: z.coerce.number().int().min(1_000).max(60_000).default(12_000),
+  // How long a SpeedGrader capture waits in a temp folder before it is deleted.
+  INTRO_VIDEO_CAPTURE_TTL_MS: z.coerce.number().int().min(60_000).max(7_200_000).default(1_800_000)
 });
 
 const parsed = envSchema.parse(process.env);
@@ -40,6 +68,13 @@ const localHosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
 if (!localHosts.has(ollamaUrl.hostname)) {
   throw new Error("OLLAMA_BASE_URL must use a loopback host; cloud model calls are disabled");
 }
+
+// Relative tool paths resolve against the repository root, not the shell's cwd.
+const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+const defaultVenvPython = process.platform === "win32"
+  ? join(".venv", "Scripts", "python.exe")
+  : join(".venv", "bin", "python");
+const fromRepo = (value: string): string => resolve(repoRoot, value);
 
 export const config = {
   databaseUrl: parsed.DATABASE_URL,
@@ -62,5 +97,30 @@ export const config = {
   // How many of the student's most recent saved runs are considered.
   priorFeedbackRunLimit: 5,
   // Claude's context is far larger than the local model's, so it gets more budget.
-  priorFeedbackClaudeFactor: 2
+  priorFeedbackClaudeFactor: 2,
+  ffmpegPath: parsed.FFMPEG_PATH ? fromRepo(parsed.FFMPEG_PATH) : ffmpegStatic,
+  ffmpegTimeoutMs: parsed.FFMPEG_TIMEOUT_MS,
+  transcriberPython: fromRepo(parsed.TRANSCRIBER_PYTHON ?? defaultVenvPython),
+  transcriberScript: fromRepo(join("src", "server", "transcriber", "transcribe_audio.py")),
+  transcriberModel: parsed.TRANSCRIBER_MODEL,
+  transcriberModelDir: fromRepo(parsed.TRANSCRIBER_MODEL_DIR),
+  transcriberBeamSize: parsed.TRANSCRIBER_BEAM_SIZE,
+  transcriberThreads: parsed.TRANSCRIBER_THREADS,
+  transcriberTimeoutMs: parsed.TRANSCRIBER_TIMEOUT_MS,
+  introVideoMaxBytes: parsed.INTRO_VIDEO_MAX_BYTES,
+  introVideoMaxDurationSeconds: parsed.INTRO_VIDEO_MAX_DURATION_SECONDS,
+  introVideoReplyTimeoutMs: parsed.INTRO_VIDEO_REPLY_TIMEOUT_MS,
+  introVideoNumCtx: parsed.INTRO_VIDEO_NUM_CTX,
+  introVideoTranscriptPromptChars: parsed.INTRO_VIDEO_TRANSCRIPT_PROMPT_CHARS,
+  introVideoCaptureTtlMs: parsed.INTRO_VIDEO_CAPTURE_TTL_MS,
+  introVideoAcceptedExtensions: [
+    ".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".wmv", ".3gp", ".mpeg", ".mpg",
+    ".m4a", ".mp3", ".wav", ".aac", ".ogg", ".oga", ".opus"
+  ],
+  // A 2-3 sentence reply fits well inside these bounds.
+  introVideoReplyMaxTokens: 220,
+  introVideoReplyMaxChars: 1200,
+  // Fewer recognized words than this is reported as "no speech".
+  introVideoMinTranscriptWords: 5,
+  introVideoTempPrefix: "cga-intro-video-"
 } as const;

@@ -11,6 +11,16 @@
     button { width: 100%; border: 0; border-radius: 5px; padding: 9px 12px; background: #2563eb; color: white; font-weight: 600; cursor: pointer; }
     button:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
     button:disabled { opacity: .6; cursor: wait; }
+    button { transition: background-color 100ms ease-out, box-shadow 100ms ease-out, filter 100ms ease-out, transform 100ms ease-out; }
+    button:hover:not(:disabled) { background: #1d4ed8; }
+    button:active:not(:disabled) { filter: brightness(.88); box-shadow: inset 0 2px 4px rgb(15 23 42 / .35); transform: translateY(1px); }
+    @keyframes press-flash { from { box-shadow: 0 0 0 4px rgb(37 99 235 / .5); } to { box-shadow: 0 0 0 4px rgb(37 99 235 / 0); } }
+    button[data-press-flash] { animation: press-flash 240ms ease-out; }
+    @media (prefers-reduced-motion: reduce) {
+      button { transition: none; }
+      button:active:not(:disabled) { transform: none; }
+      button[data-press-flash] { animation: none; box-shadow: 0 0 0 3px rgb(37 99 235 / .45); }
+    }
     #active-course { margin: 8px 0 12px; padding: 8px; border-radius: 5px; background: #eff6ff; color: #1e3a5f; font-size: 13px; font-weight: 600; }
     #capture-mode-group { border: 1px solid #d1d5db; border-radius: 6px; padding: 8px 10px 10px; margin: 0 0 12px; }
     #capture-mode-group legend { padding: 0 4px; font-size: 12px; font-weight: 700; color: #374151; }
@@ -23,6 +33,13 @@
     .error { color: #b91c1c; }
     .success, .complete { color: #047857; }
     .warning { color: #92400e; font-weight: 600; }
+    .mode-hint { display: block; margin-top: 4px; color: #6b7280; font-size: 12px; line-height: 1.35; }
+    #media-report { margin-top: 10px; padding-top: 10px; border-top: 1px solid #d1d5db; font-size: 12px; }
+    #media-report p { margin: 0 0 6px; }
+    #media-report-text { width: 100%; box-sizing: border-box; font: 11px/1.35 ui-monospace, Consolas, monospace; margin-bottom: 6px; }
+    #media-report-status { display: block; margin-top: 4px; }
+    #studio-access { margin-top: 10px; font-size: 12px; }
+    #studio-access p { margin: 0 0 6px; }
   </style>
 </head>
 <body>
@@ -35,14 +52,29 @@
     <label><input type="radio" name="capture-mode" value="both" checked> Rubric and discussion entries</label>
     <label><input type="radio" name="capture-mode" value="rubric"> Rubric only</label>
     <label><input type="radio" name="capture-mode" value="discussion"> Discussion entries only</label>
+    <label><input type="radio" name="capture-mode" value="video"> Introduction video only</label>
     <small id="capture-mode-hint">Capture the rubric once per assignment, then switch to discussion entries only for the remaining students.</small>
+    <small class="mode-hint">Introduction video sends the selected student's video to the local app, which transcribes it on this computer. Keep the popup open until it finishes.</small>
+    <small class="mode-hint">For Canvas Studio videos, press play on the video for a second before capturing; only the audio is downloaded. The first time, Chrome asks you to allow access to Canvas Studio.</small>
   </fieldset>
   <button id="capture" type="button" disabled>Capture and import</button>
   <div id="status" role="status" aria-live="polite" aria-atomic="true"></div>
+  <section id="studio-access" aria-label="Canvas Studio access" hidden>
+    <p>Chrome needs your permission once so the extension can read the Canvas Studio player. Only the audio is downloaded, and it goes only to the local app.</p>
+    <button id="grant-studio-access" type="button">Allow access to Canvas Studio</button>
+  </section>
   <section id="summary" aria-label="Privacy-safe capture summary" hidden>
     <p id="capture-counts"></p>
     <p id="completeness"></p>
   </section>
+  <section id="media-report" aria-label="Video capture report" hidden>
+    <p>If you expected a video, copy this report and share it. No student names or links with tokens are included.</p>
+    <textarea id="media-report-text" readonly rows="9" aria-label="Video capture report text"></textarea>
+    <button id="copy-media-report" type="button">Copy report</button>
+    <small id="media-report-status" role="status"></small>
+  </section>
+  <script src="popup-studio.js"></script>
+  <script src="popup-video.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { AnnouncementDraft, InstructorProfile } from "../shared/types";
 import { api, jsonInit } from "./api-client";
+import { CopyButton } from "./CopyButton";
 
 const MAX_RESUME_LENGTH = 20_000;
 const MAX_INTRODUCTION_LENGTH = 20_000;
@@ -148,15 +149,17 @@ export function AnnouncementsPanel({
     } catch (error) { onError(error); } finally { setBusy(""); }
   }
 
-  async function copyAnnouncement() {
+  async function copyAnnouncement(): Promise<boolean> {
     const text = announcement.trim();
-    if (!text || busy === "copy-announcement") return;
+    if (!text || busy === "copy-announcement") return false;
     setBusy("copy-announcement");
     try {
       await navigator.clipboard.writeText(text);
       onNotice({ kind: "success", text: "Announcement copied." });
+      return true;
     } catch {
       onNotice({ kind: "error", text: "Clipboard access was blocked. Select and copy the announcement manually." });
+      return false;
     } finally { setBusy(""); }
   }
 
@@ -276,7 +279,7 @@ export function AnnouncementsPanel({
           <textarea id="announcement-text" rows={14} maxLength={6000} value={announcement}
             onChange={(event) => setAnnouncement(event.target.value)} />
           <div className="button-row">
-            <button type="button" disabled={busy === "copy-announcement"} onClick={() => void copyAnnouncement()}>Copy announcement</button>
+            <CopyButton label="Copy announcement" disabled={busy === "copy-announcement"} onCopy={copyAnnouncement} />
           </div>
           <small>Verify every date, name, and credential before posting. The model drafts only.</small>
         </div>}

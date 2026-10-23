@@ -1,11 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
-  AiUseAssessment, AttachmentFinding, AttachmentSnapshot, Course, GradeCriterionResult, NormalizedRubric,
-  RosterStudent, StagedDiscussionSubmission
+  AiUseAssessment, AttachmentFinding, AttachmentSnapshot, Course, FeedbackIncorporationItem, GradeCriterionResult,
+  NormalizedRubric, PriorFeedbackSummary, RosterStudent, StagedDiscussionSubmission
 } from "../shared/types";
+import { MAX_APPROVED_COMMENT_LENGTH } from "../shared/grading-limits";
 import { AiUsePanel, aiUseBand } from "./AiUsePanel";
 import { AnnouncementsPanel } from "./AnnouncementsPanel";
 import { AttachmentsPanel } from "./AttachmentsPanel";
+import { CopyButton } from "./CopyButton";
+import { FeedbackIncorporationPanel, IncorporationList, type FinalReview } from "./FeedbackIncorporationPanel";
+import { FinalPaperControl } from "./FinalPaperControl";
+import { IntroVideoPanel } from "./IntroVideoPanel";
 import { ApiError, api, jsonInit } from "./api-client";
 
 type Health = {
@@ -22,8 +27,8 @@ type Notice = { kind: "success" | "error" | "info"; text: string } | null;
 type HistoryRun = {
   id: string; createdAt: string; apaEnabled: boolean; model: string;
   assignmentName: string; rubricTitle: string | null; version: number;
-  aiUseScore: number | null;
-  results: Array<{ criterionName: string | null; approvedRating: string; approvedPoints: number; approvedExplanation: string }>;
+  aiUseScore: number | null; isFinal: boolean; feedbackIncorporation: FeedbackIncorporationItem[] | null;
+  results: Array<{ criterionName: string | null; approvedRating: string; approvedPoints: number; approvedExplanation: string; reviewNote: string | null }>;
 };
 
 type CourseForm = {
@@ -82,6 +87,10 @@ export default function App() {
   const [attachmentFindings, setAttachmentFindings] = useState<AttachmentFinding[]>([]);
   const [aiUseAssessment, setAiUseAssessment] = useState<AiUseAssessment | null>(null);
   const [gradingRunId, setGradingRunId] = useState<string | null>(null);
+  // finalPaper is the live checkbox; finalReview is what the shown results were generated with.
+  const [finalPaper, setFinalPaper] = useState(false);
+  const [finalReview, setFinalReview] = useState<FinalReview | null>(null);
+  const [timelinessUndetermined, setTimelinessUndetermined] = useState(false);
   const [appliedAttachments, setAppliedAttachments] = useState<AttachmentSnapshot[]>([]);
   const [stagedDiscussion, setStagedDiscussion] = useState<StagedDiscussionSubmission | null>(null);
   const [gradingPolicy, setGradingPolicy] = useState("");
@@ -383,9 +392,9 @@ export default function App() {
   }
 
   async function gradeSubmission() {
-    if (!selectedRubric || !submissionText) return;
+    if (!selectedRubric || !submissionText || (finalPaper && !pseudonym)) return;
     setBusy("grading"); setResults([]); setAttachmentFindings([]); setAiUseAssessment(null);
-    setGradingRunId(null); setAppliedAttachments([]);
+    setGradingRunId(null); setAppliedAttachments([]); setFinalReview(null); setTimelinessUndetermined(false);
     const context = selectedRubric.id && selectedCourse && pseudonym.trim()
       ? { courseId: selectedCourse.id, rubricId: selectedRubric.id, pseudonym: pseudonym.trim() }
       : undefined;
@@ -399,6 +408,8 @@ export default function App() {
         appliedAttachments: AttachmentSnapshot[];
         attachmentFindings: AttachmentFinding[];
         aiUseAssessment: AiUseAssessment | null;
+        priorFeedback: PriorFeedbackSummary; feedbackIncorporation: FeedbackIncorporationItem[];
+        timelinessUndetermined: boolean;
       }>(
         "/api/grading", jsonInit("POST", {
           rubric: rubricForGrading, submissionText, apaEnabled, context,
@@ -406,9 +417,13 @@ export default function App() {
           courseId: selectedCourse?.id ?? null,
           pseudonym: pseudonym || null,
           backend: gradingBackend,
+          finalPaper,
         }),
       );
       setResults(response.results); setModel(response.model);
+      setFinalReview(response.priorFeedback.requested
+        ? { priorFeedback: response.priorFeedback, items: response.feedbackIncorporation } : null);
+      setTimelinessUndetermined(response.timelinessUndetermined);
       setAttachmentFindings(response.attachmentFindings ?? []);
       setAiUseAssessment(response.aiUseAssessment ?? null);
       setGradingRunId(response.gradingRunId);
@@ -438,6 +453,9 @@ export default function App() {
           attachments: appliedAttachments,
           results,
           aiUseAssessment,
+          // From the generated response, not the live checkbox, so toggling it later cannot mislabel the run.
+          finalPaper: finalReview?.priorFeedback.requested ?? false,
+          feedbackIncorporation: finalReview ? finalReview.items : null,
         }),
       );
       setResults(response.results);
@@ -463,10 +481,10 @@ export default function App() {
     } catch (error) { showError(error); } finally { setBusy(""); }
   }, []);
 
-  const copyComment = useCallback(async (result: GradeCriterionResult) => {
+  const copyComment = useCallback(async (result: GradeCriterionResult): Promise<boolean> => {
     const text = result.approvedExplanation;
-    try { await navigator.clipboard.writeText(text); setNotice({ kind: "success", text: "Canvas-ready comment copied." }); }
-    catch { setNotice({ kind: "error", text: "Clipboard access was blocked. Select and copy the approved comment manually." }); }
+    try { await navigator.clipboard.writeText(text); setNotice({ kind: "success", text: "Canvas-ready comment copied." }); return true; }
+    catch { setNotice({ kind: "error", text: "Clipboard access was blocked. Select and copy the approved comment manually." }); return false; }
   }, []);
 
   async function analyzeDiscussion() {
@@ -481,12 +499,12 @@ export default function App() {
     } catch (error) { showError(error); } finally { setBusy(""); }
   }
 
-  async function copyDiscussionReply() {
+  async function copyDiscussionReply(): Promise<boolean> {
     const text = discussionReply.trim();
-    if (!text || busy === "copy-reply") return;
+    if (!text || busy === "copy-reply") return false;
     setBusy("copy-reply");
-    try { await navigator.clipboard.writeText(text); setNotice({ kind: "success", text: "Response copied." }); }
-    catch { setNotice({ kind: "error", text: "Clipboard access was blocked. Select and copy the response manually." }); }
+    try { await navigator.clipboard.writeText(text); setNotice({ kind: "success", text: "Response copied." }); return true; }
+    catch { setNotice({ kind: "error", text: "Clipboard access was blocked. Select and copy the response manually." }); return false; }
     finally { setBusy(""); }
   }
   return (
@@ -533,10 +551,12 @@ export default function App() {
           {discussionReply && <div className="discussion-reply">
             <div className="results-title"><div><p className="eyebrow">Draft — review before posting</p><h3>Suggested professor response</h3></div><span className="model-chip">Model: {model}</span></div>
             <textarea id="discussion-reply" rows={4} maxLength={2000} value={discussionReply} onChange={(event) => setDiscussionReply(event.target.value)} />
-            <div className="button-row"><button type="button" disabled={busy === "copy-reply"} onClick={() => void copyDiscussionReply()}>Copy response</button></div>
+            <div className="button-row"><CopyButton label="Copy response" disabled={busy === "copy-reply"} onCopy={copyDiscussionReply} /></div>
             <small>The tool suggests only. Review and edit before posting to Canvas.</small>
           </div>}
         </section>}
+        {/* Always mounted so switching tabs does not cancel a running transcription. */}
+        <div hidden={activeTab !== "discussions"}><IntroVideoPanel courseId={courseId} courseLabel={selectedCourse ? `${selectedCourse.code} section ${selectedCourse.section}` : null} onNotice={setNotice} /></div>
 
         {activeTab === "grading" && <><section className="panel" aria-labelledby="course-heading">
           <div className="section-heading"><div><span className="step">1</span><h2 id="course-heading">Course workspace</h2></div><p>Select the course context used for rosters and saved grading.</p></div>
@@ -682,7 +702,7 @@ export default function App() {
 
         <section className="panel" aria-labelledby="grade-heading">
           <div className="section-heading"><div><span className="step">5</span><h2 id="grade-heading">Generate suggestions</h2></div><p>Set the APA policy and review every result before use. A student is only needed to save a run.</p></div>
-          <p className="scoring-note"><strong>Flexible scoring:</strong> Rubric rating points are anchors, not exclusive values. Suggested and professor-approved points may fall between anchors, from zero through each criterion maximum.</p>
+          <p className="scoring-note"><strong>Point bands:</strong> Each rating covers its own points up to just below the next rating (for example 15–19 when the next rating is 20); only the top rating earns its full value. The suggested rating always matches the suggested points. Approved points may be any value from zero through the criterion maximum.</p>
           <div className="grade-controls">
             <div>
               <label htmlFor="student-select">Student</label>
@@ -694,18 +714,20 @@ export default function App() {
               <small>{roster.length === 0
                 ? "Import this course's roster in step 2 to select a student."
                 : "Only needed to save a run. Suggestions can be generated without selecting anyone."}</small>
+              <FinalPaperControl checked={finalPaper} studentSelected={Boolean(pseudonym)} onChange={setFinalPaper} />
               <button type="button" className="secondary history-button" disabled={!selectedCourse || !pseudonym.trim() || busy === "history"} onClick={() => void loadHistory()}>{busy === "history" ? "Searching…" : "Find saved records"}</button>
             </div>
             <fieldset><legend>APA evaluation</legend><label className="switch-row"><input type="checkbox" checked={apaEnabled} onChange={(event) => setApaEnabled(event.target.checked)} /><span>Evaluate APA requirements</span></label><p className={apaEnabled ? "enabled-note" : "disabled-note"}>{apaEnabled ? "Enabled: APA applies only where the rubric explicitly supports it." : "Disabled: the grader must not deduct points, lower ratings, criticize, or mention APA."}</p></fieldset>
             <fieldset><legend>Grading backend</legend><label className="switch-row"><input type="radio" name="gradingBackend" value="ollama" checked={gradingBackend === "ollama"} onChange={() => setGradingBackend("ollama")} /><span>Local Ollama</span></label><label className="switch-row"><input type="radio" name="gradingBackend" value="claude" checked={gradingBackend === "claude"} onChange={() => setGradingBackend("claude")} /><span>Claude Haiku (cloud)</span></label><p className={gradingBackend === "claude" ? "enabled-note" : "disabled-note"}>{gradingBackend === "claude" ? "Cloud: grading sent to Anthropic. Requires ANTHROPIC_API_KEY in server .env." : "Local: all grading runs on your machine via Ollama. No data leaves."}</p></fieldset>
           </div>
-          <button className="primary large" type="button" disabled={!selectedRubric || !submissionText || busy === "grading"} onClick={() => void gradeSubmission()}>{busy === "grading" ? (gradingBackend === "claude" ? "Grading with Claude…" : "Grading locally…") : "Generate grading suggestions"}</button>
+          <button className="primary large" type="button" disabled={!selectedRubric || !submissionText || busy === "grading" || (finalPaper && !pseudonym)} onClick={() => void gradeSubmission()}>{busy === "grading" ? (gradingBackend === "claude" ? "Grading with Claude…" : "Grading locally…") : "Generate grading suggestions"}</button>
           {(!selectedRubric || !submissionText) && <small>Choose a rubric and extract a document to continue.</small>}
           {history.length > 0 && <div className="history-list" aria-label="Saved grading records">
             <h3>Saved records for {studentLabel}</h3>
             {history.map((run) => <details key={run.id}>
-              <summary><strong>{run.assignmentName}</strong><span>{new Date(run.createdAt).toLocaleString()} · {run.results.reduce((sum, item) => sum + item.approvedPoints, 0)} approved points{run.aiUseScore !== null && ` · AI use ${run.aiUseScore}/10 (${aiUseBand(run.aiUseScore).label.toLowerCase()})`}</span></summary>
-              <div>{run.results.map((item, index) => <div className="history-result" key={`${run.id}-${index}`}><strong>{item.criterionName || `Criterion ${index + 1}`}: {item.approvedRating} · {item.approvedPoints}</strong><p>{item.approvedExplanation}</p></div>)}</div>
+              <summary><strong>{run.assignmentName}</strong><span>{new Date(run.createdAt).toLocaleString()} · {run.results.reduce((sum, item) => sum + item.approvedPoints, 0)} approved points{run.aiUseScore !== null && ` · AI use ${run.aiUseScore}/10 (${aiUseBand(run.aiUseScore).label.toLowerCase()})`}{run.isFinal && " · Final paper"}</span></summary>
+              {run.feedbackIncorporation && run.feedbackIncorporation.length > 0 && <IncorporationList items={run.feedbackIncorporation} />}
+              <div>{run.results.map((item, index) => <div className="history-result" key={`${run.id}-${index}`}><strong>{item.criterionName || `Criterion ${index + 1}`}: {item.approvedRating} · {item.approvedPoints}</strong><p>{item.approvedExplanation}</p>{item.reviewNote && <small>Note for you (not sent to the student): {item.reviewNote}</small>}</div>)}</div>
             </details>)}
           </div>}
         </section>
@@ -747,8 +769,11 @@ export default function App() {
           </> : <p className="warning-text">This run used a fixture or unsaved rubric, so it cannot be persisted. Capture the rubric from Canvas to enable saving.</p>}
         </section>}
 
+        {results.length > 0 && finalReview && <FeedbackIncorporationPanel review={finalReview} />}
+
         {results.length > 0 && <section className="results" aria-labelledby="results-heading">
           <div className="results-title"><div><p className="eyebrow">Human review required</p><h2 id="results-heading">Criterion results</h2></div><span className="model-chip">Model: {model}</span></div>
+          {timelinessUndetermined && <p className="warning-text" role="alert">Timeliness could not be determined for this discussion; check any timeliness comments before posting.</p>}
           {results.map((result, index) => (
             <ResultCard
               key={result.criterionId}
@@ -822,7 +847,7 @@ type ResultCardProps = {
   isSaving: boolean;
   onUpdate: (index: number, patch: Partial<GradeCriterionResult>) => void;
   onSave: (index: number, result: GradeCriterionResult) => void;
-  onCopy: (result: GradeCriterionResult) => void;
+  onCopy: (result: GradeCriterionResult) => Promise<boolean>;
 };
 
 const ResultCard = React.memo(function ResultCard({
@@ -842,7 +867,7 @@ const ResultCard = React.memo(function ResultCard({
         <div><span>Confidence</span><strong>{Math.round(result.confidence * 100)}%</strong></div>
       </div>
       <div className="analysis-copy">
-        <h4>Model rationale</h4><p>{result.explanation}</p>
+        <h4>Note for you (not sent to the student)</h4><p>{result.reviewNote || "Nothing flagged for review on this criterion."}</p>
         <h4>Evidence</h4>
         {result.evidence.length
           ? <ul>{result.evidence.map((evidence, evidenceIndex) => <li key={evidenceIndex}>{evidence}</li>)}</ul>
@@ -858,11 +883,14 @@ const ResultCard = React.memo(function ResultCard({
             onChange={(value) => onUpdate(index, { approvedPoints: Number(value) })} />
         </div>
         <label htmlFor={`explanation-${index}`}>Approved comment</label>
-        <AutoResizeTextarea id={`explanation-${index}`} maxLength={1500}
+        <AutoResizeTextarea id={`explanation-${index}`} maxLength={MAX_APPROVED_COMMENT_LENGTH}
           value={result.approvedExplanation}
           onChange={(value) => onUpdate(index, { approvedExplanation: value })} />
+        <small className={result.approvedExplanation.length >= MAX_APPROVED_COMMENT_LENGTH ? "field-error" : undefined}>
+          {result.approvedExplanation.length.toLocaleString()} / {MAX_APPROVED_COMMENT_LENGTH.toLocaleString()} characters
+        </small>
         <div className="button-row">
-          <button type="button" onClick={() => onCopy(result)}>Copy Canvas-ready comment</button>
+          <CopyButton label="Copy Canvas-ready comment" onCopy={() => onCopy(result)} />
           <button type="button" className="secondary" disabled={!result.resultId || isSaving}
             onClick={() => onSave(index, result)}>
             {isSaving ? "Saving…" : "Save approved edits"}

@@ -1,9 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
 import type { DiscussionTimeliness, StagedDiscussionSubmission } from "../shared/types.js";
+import { PROFESSOR_VOICE_RULE, replaceDashPunctuation } from "./comment-style.js";
 import { config } from "./config.js";
 import { requireActiveCourseSelection } from "./courses.js";
 import { HttpError } from "./errors.js";
+import { writeStructuredLog } from "./logger.js";
 
 const requestSchema = z.object({
   postText: z.string().trim().min(1).max(20_000)
@@ -259,7 +261,8 @@ function promptFor(postText: string): string {
   return `You are an experienced university professor replying to a student's weekly discussion-board post.
 Write a warm, substantive reply of 2 to 3 sentences, in first person, addressed to the student.
 Acknowledge a specific point they made, add one insight or gentle probing question that deepens the discussion, and keep an encouraging, collegial academic tone.
-Do not assign a grade or score. Do not use a salutation or signature. Return only the reply text with no preamble, quotation marks, or labels.
+${PROFESSOR_VOICE_RULE}
+Do not assign a grade or score, and do not mention grades or any grading policy. Do not use a salutation or signature. Return only the reply text with no preamble, quotation marks, or labels.
 STUDENT POST:\n${postText}`;
 }
 
@@ -296,7 +299,12 @@ router.post("/analyze", async (request, response) => {
   }
   const raw = (envelope.message?.content ?? envelope.response ?? "").trim();
   if (!raw) throw new HttpError(502, "Local Ollama returned no response text");
-  const reply = raw.replace(/^["'\s]+|["'\s]+$/g, "").slice(0, 2000);
+  const styled = replaceDashPunctuation(raw.replace(/^["'\s]+|["'\s]+$/g, ""));
+  const reply = styled.text.slice(0, 2000);
+  // Counts only; the reply text is never logged.
+  writeStructuredLog("info", "discussion_reply_generated", {
+    replyLength: reply.length, dashReplacedCount: styled.replacements
+  });
   response.set("Cache-Control", "no-store").json({ model: config.ollamaModel, response: reply });
 });
 

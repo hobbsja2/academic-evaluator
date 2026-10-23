@@ -5,7 +5,9 @@ import { writeStructuredLog } from "./logger.js";
 
 // Applied in order inside one transaction. Each file is idempotent, so a repeat
 // run is a no-op; a failure in any file rolls back the whole batch.
-const MIGRATION_FILES = ["db/001_initial.sql", "db/002_student_names.sql"] as const;
+const MIGRATION_FILES = [
+  "db/001_initial.sql", "db/002_student_names.sql", "db/003_review_note.sql", "db/004_final_paper.sql"
+] as const;
 
 const databaseUrl = process.env.DATABASE_URL?.trim();
 if (!databaseUrl) {

@@ -1,6 +1,7 @@
 import { app } from "./app.js";
 import { config } from "./config.js";
 import { closeDatabase } from "./db.js";
+import { sweepStaleWorkDirs } from "./intro-video-staging.js";
 import { writeStructuredLog } from "./logger.js";
 import { runRetention, startRetentionSchedule, stopRetentionSchedule } from "./retention.js";
 
@@ -39,6 +40,8 @@ for (const signal of ["SIGHUP", "SIGBREAK"] as const) {
 // is unreachable. Its outcome is reported on /api/health instead.
 startRetentionSchedule();
 void runRetention();
+// Introduction-video temp folders left by a crash or restart are deleted at startup.
+void sweepStaleWorkDirs();
 
 const server = app.listen(config.port, "127.0.0.1", () => {
   writeStructuredLog("info", "backend_listening", { host: "127.0.0.1", port: config.port });

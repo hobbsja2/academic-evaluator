@@ -1140,4 +1140,5 @@
   }
 
   globalThis.captureCanvasRubric = capture;
+  globalThis.canvasCaptureHelpers = Object.freeze({ safeUrlDetails, speedGraderStudentId, speedGraderIsAnonymous, missingStudentError, fetchDiscussionTopicId, jsonObject, jsonId });
 })();

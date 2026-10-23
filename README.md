@@ -43,6 +43,30 @@ Faculty can review and edit assignment directions in the application before grad
 
 The extension has no Canvas host permission and stores no Canvas credentials, cookies, tokens, or request headers. It acts only on the active page after an explicit click, keeps visible DOM parsing as the first capture method, and limits the fallback to a same-origin `GET` on a standard assignment or SpeedGrader URL. For official use, proceed only when the capture reports zero completeness warnings, or have faculty verify the captured rubric directly against Canvas before grading.
 
+## Introduction video feedback
+
+The **Discussions** tab has an **Introduction video** section. It transcribes a student's introduction video on this computer and drafts a 2–3 sentence reply that addresses the student as "you" and does not use their name. Edit the reply, copy it, and post it yourself. Select **Show transcript** to read what the speech-to-text heard.
+
+One-time setup, after `npm install` (which also installs a pinned, project-local ffmpeg):
+
+```powershell
+npm run setup:transcriber
+```
+
+This creates a Git-ignored `.venv` in the project folder, installs the pinned packages from `src/server/transcriber/requirements.txt` into it (about 290 MB; the global Python is never modified), and downloads the `small.en` speech-to-text model into the Git-ignored `models/whisper` folder (about 490 MB). It needs Python 3.12 (`py -3.12`). After setup, transcription runs offline. A 6–7 minute video takes about 1–1.5 minutes on this laptop's CPU.
+
+Two ways to send a video:
+
+- **From SpeedGrader:** in the extension popup choose **Introduction video only** and select **Capture and import**, then in the app select **Check for captured video** and **Transcribe and draft reply**. Keep the popup open until it reports that the video was sent. A capture waits for 30 minutes (`INTRO_VIDEO_CAPTURE_TTL_MS`) before its temp file is deleted.
+- **Canvas Studio videos (extension 1.9.0):** press play on the student's video in SpeedGrader for a second, then capture as above. The extension downloads only the audio track of the stream the Studio player already loaded and sends it to the local app as an `.m4a` file. The first time, select **Allow access to Canvas Studio** in the popup and approve Chrome's one-time prompt for `erau.instructuremedia.com`.
+- **Upload video:** choose a downloaded video or audio file and select **Transcribe uploaded video**. This always works, including for videos the extension cannot capture (YouTube, other hosts). Playlist files (HLS, DASH manifests, ffconcat lists) are refused; upload the media file itself.
+
+If the popup says no video was found or the download was blocked, select **Copy report** and share it. The report holds only counts, host names, and masked URL paths. It never includes names, query strings, or tokens.
+
+Limits: 300 MB (`INTRO_VIDEO_MAX_BYTES`) and 15 minutes (`INTRO_VIDEO_MAX_DURATION_SECONDS`) per video, one video at a time. All settings are documented in `.env.example`.
+
+Privacy: the video, its audio, and the transcript never leave this computer and are never sent to Claude. Replies come from the local Ollama model only. Nothing about the video is written to the database or the browser's storage. Temp files live in a `cga-intro-video-*` folder in the system temp directory and are deleted when processing ends, fails, or is cancelled, and at server startup. Logs record only sizes, durations, counts, and timings. The extension still has no Canvas host permission; it downloads the video inside the Canvas page you are viewing, using your existing Canvas session. For Canvas Studio it holds one optional permission, `https://erau.instructuremedia.com/*`, requested only when you select **Allow access to Canvas Studio**. Studio's signed download links stay in the browser; the local app receives only the audio bytes. The local reply step refuses Ollama cloud models (names tagged `-cloud` or `:cloud`), and ffmpeg and the speech-to-text process receive only a minimal environment (no API keys or database URL).
+
 ## Privacy and retention
 
 - Original submissions and filenames are processed in memory and are not stored in Neon.
@@ -52,4 +76,4 @@ The extension has no Canvas host permission and stores no Canvas credentials, co
 - Rubric rating point values are scoring anchors, not exclusive allowed scores. The local grader may recommend any defensible value from zero through the criterion maximum—including values between anchors—while using the best-fitting qualitative rating label. The professor can edit both fields and makes the final determination.
 - The tool suggests grades only. A professor must review/edit every criterion and manually enter approved results in Canvas.
 - When APA evaluation is disabled, the grading prompt explicitly prohibits APA-based deductions or criticism.
-- When a student is selected, the feedback already saved for that student's other assignments in the course is summarised into the grading prompt as supporting context. It is sent to the model only and never displayed. `PRIOR_FEEDBACK_MAX_CHARS` bounds how much is included (default 3,000 characters, doubled for Claude); `PRIOR_FEEDBACK_MAX_CHARS=0` disables injection entirely.
+- Earlier saved feedback is used only when **Final paper** is checked (a student must be selected). The newest 5 saved runs for that student in the same course are summarised into the grading prompt, including drafts of the same assignment and excluding runs saved as final papers. The comments then say whether the earlier advice was taken on board, and a professor-only **Feedback incorporation** panel lists each earlier point as addressed, partly addressed or not addressed; it is never part of a Canvas comment. The panel also names each earlier run it used (assignment title and graded date), so a final paper compared with a run of itself is easy to spot. On the local model the comments often leave out the earlier advice, and the panel says so. `PRIOR_FEEDBACK_MAX_CHARS` bounds how much earlier feedback is included (default 3,000 characters, doubled for Claude); `PRIOR_FEEDBACK_MAX_CHARS=0` disables it, and the panel then reports that no earlier feedback was found. Ordinary grading (box unchecked) never loads earlier feedback.

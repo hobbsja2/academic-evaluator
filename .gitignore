@@ -10,3 +10,6 @@ submissions/
 smoke-output/
 *Roster.csv
 .kiro/steering/
+# Local speech-to-text tooling (npm run setup:transcriber)
+.venv/
+models/
