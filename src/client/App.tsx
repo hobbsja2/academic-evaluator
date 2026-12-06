@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   AiUseAssessment, AttachmentFinding, AttachmentSnapshot, Course, FeedbackIncorporationItem, GradeCriterionResult,
-  NormalizedRubric, PriorFeedbackSummary, RosterStudent, StagedDiscussionSubmission
+  NormalizedRubric, PriorFeedbackSummary, ReferenceCheck, RosterStudent, StagedDiscussionSubmission
 } from "../shared/types";
 import { MAX_APPROVED_COMMENT_LENGTH } from "../shared/grading-limits";
 import { AiUsePanel, aiUseBand } from "./AiUsePanel";
@@ -12,6 +12,7 @@ import { FeedbackIncorporationPanel, IncorporationList, type FinalReview } from 
 import { FinalPaperControl } from "./FinalPaperControl";
 import { IntroVideoPanel } from "./IntroVideoPanel";
 import { InterruptedNotice } from "./InterruptedNotice";
+import { ReferenceCheckPanel } from "./ReferenceCheckPanel";
 import { ServiceBanner } from "./ServiceBanner";
 import { ApiError, api, jsonInit } from "./api-client";
 import { useInterruptedWork } from "./interrupted-work";
@@ -89,6 +90,8 @@ export default function App() {
   const [results, setResults] = useState<GradeCriterionResult[]>([]);
   const [attachmentFindings, setAttachmentFindings] = useState<AttachmentFinding[]>([]);
   const [aiUseAssessment, setAiUseAssessment] = useState<AiUseAssessment | null>(null);
+  // Session only: the reference check is never saved with a run.
+  const [referenceCheck, setReferenceCheck] = useState<ReferenceCheck | null>(null);
   const [gradingRunId, setGradingRunId] = useState<string | null>(null);
   // finalPaper is the live checkbox; finalReview is what the shown results were generated with.
   const [finalPaper, setFinalPaper] = useState(false);
@@ -356,7 +359,7 @@ export default function App() {
     if (!stagedDiscussion) return;
     setSubmissionText(stagedDiscussion.text);
     setDocumentName(`${stagedDiscussion.assignmentName || "Discussion"} (SpeedGrader capture)`);
-    setResults([]); setAttachmentFindings([]); setAiUseAssessment(null); setGradingRunId(null); setAppliedAttachments([]);
+    setResults([]); setAttachmentFindings([]); setAiUseAssessment(null); setReferenceCheck(null); setGradingRunId(null); setAppliedAttachments([]);
     if (stagedDiscussion.assignmentDirections && !assignmentDirections.trim()) {
       setAssignmentDirections(stagedDiscussion.assignmentDirections);
     }
@@ -402,7 +405,7 @@ export default function App() {
     interrupted.clear("grading");
     // A new run replaces every criterion, so notes about saving the previous run's criteria no longer apply.
     interrupted.clearPrefix("save-criterion-");
-    setBusy("grading"); setResults([]); setAttachmentFindings([]); setAiUseAssessment(null);
+    setBusy("grading"); setResults([]); setAttachmentFindings([]); setAiUseAssessment(null); setReferenceCheck(null);
     setGradingRunId(null); setAppliedAttachments([]); setFinalReview(null); setTimelinessUndetermined(false);
     const context = selectedRubric.id && selectedCourse && pseudonym.trim()
       ? { courseId: selectedCourse.id, rubricId: selectedRubric.id, pseudonym: pseudonym.trim() }
@@ -417,6 +420,7 @@ export default function App() {
         appliedAttachments: AttachmentSnapshot[];
         attachmentFindings: AttachmentFinding[];
         aiUseAssessment: AiUseAssessment | null;
+        referenceCheck?: ReferenceCheck | null;
         priorFeedback: PriorFeedbackSummary; feedbackIncorporation: FeedbackIncorporationItem[];
         timelinessUndetermined: boolean;
       }>(
@@ -435,6 +439,7 @@ export default function App() {
       setTimelinessUndetermined(response.timelinessUndetermined);
       setAttachmentFindings(response.attachmentFindings ?? []);
       setAiUseAssessment(response.aiUseAssessment ?? null);
+      setReferenceCheck(response.referenceCheck ?? null);
       setGradingRunId(response.gradingRunId);
       setAppliedAttachments(response.appliedAttachments ?? []);
       const applied = response.appliedAttachments?.length
@@ -768,6 +773,8 @@ export default function App() {
         </section>}
 
         {results.length > 0 && aiUseAssessment && <AiUsePanel assessment={aiUseAssessment} />}
+
+        {results.length > 0 && referenceCheck && <ReferenceCheckPanel check={referenceCheck} />}
 
         {results.length > 0 && !gradingRunId && <section className="panel" aria-labelledby="save-run-heading">
           <div className="section-heading">

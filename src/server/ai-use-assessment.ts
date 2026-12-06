@@ -88,7 +88,7 @@ Every indicator needs "quote": a short passage copied word for word from the SUB
 Signs of AI generation include: polished but generic prose with no personal, workplace, or course-specific detail; formulaic structure such as tidy lists of three and a conclusion that restates the introduction; stock phrases common in chatbot output; specific statistics or citations with no traceable source; abrupt shifts in voice between sections; leftover chatbot text. Signs of human writing include: specific personal or workplace experiences, references to class sessions, an individual and uneven voice, informal phrasing, and minor errors.
 Correct grammar alone is not evidence of AI use, and writing by non-native speakers or text cleaned up with a grammar checker must not be scored high for that reason. Score 0 to 3 when human indicators dominate (0 means more likely than not written solely by the student), 4 to 6 when evidence is mixed or inconclusive, and 7 to 10 when AI indicators dominate (10 means heavy AI generation throughout). Keep the summary to two sentences. You cannot run a detector; this is a judgement from the text alone.`;
 
-function normalize(text: string): string {
+export function normalizeQuoteText(text: string): string {
   return text
     .toLowerCase()
     .replace(/[\u2018\u2019]/g, '\'')
@@ -99,7 +99,7 @@ function normalize(text: string): string {
 }
 
 function quoteFound(indicator: AiUseIndicator, normalizedSubmission: string): boolean {
-  const quote: string = normalize(indicator.quote).replace(/^["']+|["'.…]+$/g, '').trim();
+  const quote: string = normalizeQuoteText(indicator.quote).replace(/^["']+|["'.…]+$/g, '').trim();
   return quote.length >= MIN_QUOTE_LENGTH && normalizedSubmission.includes(quote);
 }
 
@@ -110,7 +110,7 @@ function quoteFound(indicator: AiUseIndicator, normalizedSubmission: string): bo
  */
 export function verifyAiUseAssessment(raw: RawAiUseAssessment | null, submissionText: string): AiUseAssessment | null {
   if (!raw) return null;
-  const normalizedSubmission: string = normalize(submissionText);
+  const normalizedSubmission: string = normalizeQuoteText(submissionText);
   const aiIndicators: AiUseIndicator[] = raw.aiIndicators.filter((item: AiUseIndicator): boolean => quoteFound(item, normalizedSubmission));
   // A "human" quote containing chatbot stock phrasing is mislabelled evidence.
   const humanIndicators: AiUseIndicator[] = raw.humanIndicators.filter((item: AiUseIndicator): boolean =>

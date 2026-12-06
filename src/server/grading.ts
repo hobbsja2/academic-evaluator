@@ -5,7 +5,7 @@ import {
   MAX_REVIEW_NOTE_LENGTH, REVIEW_NOTE_GRAMMAR_MAX_CHARS
 } from "../shared/grading-limits.js";
 import type {
-  AiUseAssessment, AttachmentSnapshot, FeedbackIncorporationItem, GradeCriterionResult, GradingBackend
+  AiUseAssessment, AttachmentSnapshot, FeedbackIncorporationItem, GradeCriterionResult, GradingBackend, ReferenceCheck
 } from "../shared/types.js";
 import {
   AI_USE_FORMAT, AI_USE_PROMPT_RULE, aiUseColumns, rawAiUseAssessmentSchema, savedAiUseAssessmentSchema,
@@ -23,6 +23,10 @@ import {
 import { writeStructuredLog } from "./logger.js";
 import { loadPriorFeedback, type PriorFeedbackBlock } from "./prior-feedback.js";
 import { allWholePoints, applyRatingBand, describeRatingBands } from "./rating-bands.js";
+import {
+  REFERENCE_CHECK_FORMAT, REFERENCE_CHECK_OUTPUT_TOKENS, mergeReferenceCheck, prepareReferenceLookup, referenceCheckRule,
+  type ReferenceLookup
+} from "./reference-check.js";
 import { applyTimelinessGuard } from "./timeliness-guard.js";
 
 const MAX_ASSIGNMENT_DIRECTIONS_LENGTH = 50_000;
@@ -90,6 +94,8 @@ const outputSchema = z.object({
   results: z.array(suggestionSchema),
   attachmentFindings: z.array(attachmentFindingSchema).catch([]).transform((value) => value.slice(0, 12)),
   aiUseAssessment: rawAiUseAssessmentSchema,
+  // Claude runs only; merged with the catalog results by mergeReferenceCheck.
+  referenceCheck: z.unknown().optional(),
   // Validated item by item by parseFeedbackIncorporation so one bad item never fails the run.
   feedbackIncorporation: z.unknown().optional()
 });
@@ -112,6 +118,8 @@ interface PromptContext {
   attachments: AttachmentSnapshot[];
   gradingPolicy: string | null;
   priorFeedback: PriorFeedbackBlock | null;
+  /** Catalog lookups for the reference list; Claude runs only, null otherwise. */
+  referenceLookup: ReferenceLookup | null;
 }
 
 type ModelCriterion = {
@@ -204,7 +212,7 @@ Assignment files (required templates and supplemental instructions) appear below
 RUBRIC JSON (authoritative):\n${JSON.stringify(rubric)}
 ASSIGNMENT DIRECTIONS (supporting context only):\n${assignmentDirections}
 ASSIGNMENT FILES (supporting context only):\n${attachmentSection(context.attachments)}
-${context.attachments.length ? `MANDATORY: the assignment files above list explicit requirements. Populate attachmentFindings with one entry per requirement you evaluated: copy the requirement, set satisfied true or false based only on the submission text, and give a one-sentence note citing what the submission actually contains. Check every numbered requirement, including section headings, required table columns, required counts of items, required years, and removal of bracketed placeholder text. Where a rubric criterion covers one of these, reflect it in that criterion's score and comment; where none does, leave points alone but say so in the closest criterion's reviewNote and set reviewRequired true.` : ""}${finalPaperRule(context.priorFeedback)}
+${context.attachments.length ? `MANDATORY: the assignment files above list explicit requirements. Populate attachmentFindings with one entry per requirement you evaluated: copy the requirement, set satisfied true or false based only on the submission text, and give a one-sentence note citing what the submission actually contains. Check every numbered requirement, including section headings, required table columns, required counts of items, required years, and removal of bracketed placeholder text. Where a rubric criterion covers one of these, reflect it in that criterion's score and comment; where none does, leave points alone but say so in the closest criterion's reviewNote and set reviewRequired true.` : ""}${finalPaperRule(context.priorFeedback)}${context.referenceLookup ? referenceCheckRule(context.referenceLookup) : ""}
 ${AI_USE_PROMPT_RULE}
 SUBMISSION TEXT:\n${body.submissionText}`;
 }
@@ -235,6 +243,8 @@ interface OutputFormatOptions {
   wholePoints: boolean;
   /** True for a Final paper run that found earlier feedback; every other run pays no output cost for it. */
   includeIncorporation: boolean;
+  /** Claude runs only: adds referenceCheck to the output. */
+  includeReferenceCheck?: boolean;
 }
 
 /** JSON schema sent as Ollama's format and as Claude's tool input_schema. */
@@ -277,6 +287,10 @@ function buildOllamaFormat(options: OutputFormatOptions): OutputFormat {
   // Generated after the criteria so grading reasoning is not anchored on it.
   properties.aiUseAssessment = AI_USE_FORMAT;
   const required = [...(includeIncorporation ? ["feedbackIncorporation"] : []), "results", "aiUseAssessment"];
+  if (options.includeReferenceCheck) {
+    properties.referenceCheck = REFERENCE_CHECK_FORMAT;
+    required.push("referenceCheck");
+  }
   if (requirementCount > 0) {
     properties.attachmentFindings = buildAttachmentFindingsFormat(requirementCount);
     required.push("attachmentFindings");
@@ -516,6 +530,7 @@ type ModelResponse = {
   attachmentFindings: z.infer<typeof attachmentFindingSchema>[];
   aiUseAssessment: AiUseAssessment | null;
   feedbackIncorporation: FeedbackIncorporationItem[];
+  referenceCheck: ReferenceCheck | null;
 };
 
 // Tokens per criterion: ~200 fixed fields + ~400 comment (5-8 sentences) + ~100
@@ -672,7 +687,8 @@ async function callClaude(
   const includeIncorporation = context.priorFeedback !== null;
   const format = buildOllamaFormat({
     criterionCount: modelCriteria.length, requirementCount: countRequirements(context.attachments),
-    wholePoints: allWholePoints(body.rubric.criteria), includeIncorporation
+    wholePoints: allWholePoints(body.rubric.criteria), includeIncorporation,
+    includeReferenceCheck: context.referenceLookup !== null
   });
   const gradingTool = {
     name: "submit_grading_results",
@@ -680,10 +696,13 @@ async function callClaude(
     input_schema: { ...format, type: "object" as const }
   };
 
-  // Claude needs generous output headroom — tool_use adds overhead and explanations
-  // are richer than Ollama's. Cap at claude-haiku-4-5's output limit of 8192.
-  const maxTokens = Math.min(8192, Math.max(3000, modelCriteria.length * 1200 + 800)
-    + (includeIncorporation ? INCORPORATION_OUTPUT_TOKENS : 0));
+  // Claude needs generous output headroom: tool_use adds overhead and explanations
+  // are richer than Ollama's. The reference check adds its own allowance and a
+  // higher ceiling, still well inside Claude Haiku 4.5's output limit.
+  const includeReferenceCheck = context.referenceLookup !== null;
+  const maxTokens = Math.min(includeReferenceCheck ? 16_384 : 8192, Math.max(3000, modelCriteria.length * 1200 + 800)
+    + (includeIncorporation ? INCORPORATION_OUTPUT_TOKENS : 0)
+    + (includeReferenceCheck ? REFERENCE_CHECK_OUTPUT_TOKENS : 0));
 
   const systemPrompt = [
     "You are a fair, critical grading assistant who writes feedback in the professor's own voice.",
@@ -800,7 +819,9 @@ async function requestModelSuggestions(
     suggestions: mapped,
     attachmentFindings: parsed.data.attachmentFindings,
     aiUseAssessment: verifyAiUseAssessment(parsed.data.aiUseAssessment, body.submissionText),
-    feedbackIncorporation: context.priorFeedback ? parseFeedbackIncorporation(parsed.data.feedbackIncorporation) : []
+    feedbackIncorporation: context.priorFeedback ? parseFeedbackIncorporation(parsed.data.feedbackIncorporation) : [],
+    referenceCheck: context.referenceLookup
+      ? mergeReferenceCheck(parsed.data.referenceCheck, context.referenceLookup, body.submissionText) : null
   };
 }
 
@@ -934,10 +955,12 @@ async function resolvePriorFeedback(
 /** Loads everything beyond the request body that shapes the prompt. */
 async function loadPromptContext(body: z.infer<typeof requestSchema>, backend: GradingBackend): Promise<PromptContext> {
   const assignmentId = await resolveAssignmentId(body);
-  const [attachments, gradingPolicy, priorFeedback] = await Promise.all([
+  const [attachments, gradingPolicy, priorFeedback, referenceLookup] = await Promise.all([
     resolveAttachments(body, assignmentId),
     resolveGradingPolicy(body),
-    resolvePriorFeedback(body, backend)
+    resolvePriorFeedback(body, backend),
+    // Looked up once per request, so a retried Claude call reuses the same results.
+    backend === "claude" ? prepareReferenceLookup(body.submissionText) : Promise.resolve(null)
   ]);
   if (priorFeedback) {
     writeStructuredLog("info", "grading_prior_feedback_applied", {
@@ -948,7 +971,7 @@ async function loadPromptContext(body: z.infer<typeof requestSchema>, backend: G
       backend
     });
   }
-  return { attachments, gradingPolicy, priorFeedback };
+  return { attachments, gradingPolicy, priorFeedback, referenceLookup };
 }
 
 router.post("/", async (request, response) => {
@@ -1008,6 +1031,8 @@ router.post("/", async (request, response) => {
     results: persisted.results,
     priorFeedback: summarizePriorFeedback({ requested: body.finalPaper, block: context.priorFeedback, backend }),
     feedbackIncorporation,
+    // Shown for this session only; never persisted.
+    referenceCheck: modelResponse.referenceCheck,
     timelinessUndetermined: guard.undetermined
   });
 });

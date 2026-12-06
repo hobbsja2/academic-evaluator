@@ -111,6 +111,59 @@ export interface AiUseIndicator {
   observation: string;
 }
 
+export type CatalogStatus = "found" | "not_found" | "lookup_failed";
+
+/** The best public-catalog match for one reference entry (Crossref or Open Library). */
+export interface CatalogMatch {
+  status: CatalogStatus;
+  source: "crossref" | "openlibrary" | null;
+  title: string | null;
+  authors: string[];
+  year: number | null;
+  url: string | null;
+  /** True when the only record is a published review of the work, which still shows it exists. */
+  viaReview: boolean;
+}
+
+export interface ReferenceEntryCheck {
+  entry: string;
+  catalog: CatalogMatch;
+  citedInText: boolean;
+  /** Mismatches between the entry, its in-text citations and the catalog record. */
+  detailIssues: string;
+}
+
+export type CitationTopicFit = "fits" | "unclear" | "does_not_fit" | "no_matching_reference";
+
+export interface InTextCitationCheck {
+  citation: string;
+  /** Verbatim text from the submission that the citation supports. */
+  claim: string;
+  topicFit: CitationTopicFit;
+  note: string;
+}
+
+export interface QuotationCheck {
+  quote: string;
+  citation: string;
+  status: "not_verifiable" | "likely_mismatch";
+  note: string;
+}
+
+/**
+ * Advisory check of the reference list and in-text citations (Claude backend only).
+ * Shown for the current session; never saved and never changes criterion points.
+ */
+export interface ReferenceCheck {
+  referenceListFound: boolean;
+  references: ReferenceEntryCheck[];
+  citations: InTextCitationCheck[];
+  quotations: QuotationCheck[];
+  summary: string;
+  /** Citations or quotations dropped because their text was not found in the submission. */
+  unverifiedCount: number;
+}
+
 export interface AttachmentSnapshot {
   fileName: string;
   role: AttachmentRole;

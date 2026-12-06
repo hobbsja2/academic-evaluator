@@ -25,6 +25,13 @@ const envSchema = z.object({
   GRADING_BACKEND: z.enum(["ollama", "claude"]).default("ollama"),
   ANTHROPIC_API_KEY: z.string().min(1).optional(),
   ANTHROPIC_MODEL: z.string().trim().min(1).default("claude-haiku-4-5"),
+  // Reference check (Claude backend only): per-request timeout for each public
+  // catalog lookup, and the most reference entries looked up for one paper.
+  // The first connection to Open Library has taken about 9 seconds on this laptop.
+  REFERENCE_LOOKUP_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(15_000),
+  REFERENCE_CHECK_MAX_ENTRIES: z.coerce.number().int().min(1).max(60).default(25),
+  // Optional contact email sent to Crossref, which gives higher rate limits.
+  CROSSREF_MAILTO: z.email().optional(),
   LIBREOFFICE_PATH: z.string().trim().min(1).default(defaultLibreOffice),
   PORT: z.coerce.number().int().min(1).max(65535).default(8787),
   JSON_LIMIT: z.string().trim().min(1).default("1mb"),
@@ -99,6 +106,12 @@ export const config = {
   gradingBackend: parsed.GRADING_BACKEND,
   anthropicApiKey: parsed.ANTHROPIC_API_KEY,
   anthropicModel: parsed.ANTHROPIC_MODEL,
+  referenceLookupTimeoutMs: parsed.REFERENCE_LOOKUP_TIMEOUT_MS,
+  referenceCheckMaxEntries: parsed.REFERENCE_CHECK_MAX_ENTRIES,
+  crossrefMailto: parsed.CROSSREF_MAILTO,
+  // Public catalogs queried with the reference entries only, never the paper's body.
+  crossrefWorksUrl: "https://api.crossref.org/works",
+  openLibrarySearchUrl: "https://openlibrary.org/search.json",
   libreOfficePath: parsed.LIBREOFFICE_PATH,
   port: parsed.PORT,
   jsonLimit: parsed.JSON_LIMIT,

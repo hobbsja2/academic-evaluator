@@ -194,3 +194,8 @@ input[type="file"]:not(:disabled):active::file-selector-button {
   input[type="file"]:not(:disabled):active::file-selector-button { transform: none; }
   [data-press-flash] { animation: none; box-shadow: 0 0 0 3px rgb(23 105 170 / .45); }
 }
+
+.reference-check-list { padding-left: 18px; }
+.reference-check-list li { margin-bottom: 12px; }
+.reference-check-list li p { margin: 4px 0; }
+
