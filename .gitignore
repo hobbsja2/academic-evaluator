@@ -13,3 +13,6 @@ smoke-output/
 # Local speech-to-text tooling (npm run setup:transcriber)
 .venv/
 models/
+Old Testament/
+.agents/
+synthetic-discussion.json
