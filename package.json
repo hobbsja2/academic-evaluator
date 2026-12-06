@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k \"vite\" \"tsx watch src/server/index.ts\"",
+    "dev": "node --import tsx scripts/dev-supervisor.ts",
     "setup": "tsx scripts/setup-env.ts",
     "setup:transcriber": "tsx scripts/setup-transcriber.ts",
     "dev:client": "vite",
@@ -37,7 +37,6 @@
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.4",
     "@vitejs/plugin-react": "6.0.5",
-    "concurrently": "10.0.5",
     "tsx": "4.23.12",
     "typescript": "7.0.2",
     "vite": "8.2.1"

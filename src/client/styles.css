@@ -58,6 +58,9 @@ main { max-width: 1180px; margin: 1.4rem auto 3rem; padding: 0 1.25rem; }
 .notice.success { color: #165f3c; background: #edf9f2; border-color: #a9d9bf; }
 .notice.error { color: #8d2020; background: #fff1f1; border-color: #e3adad; }
 .notice.info { color: #164e76; background: #eef7fd; border-color: #acd4ee; }
+.service-banner { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; box-shadow: 0 2px 8px #21384d1f; }
+.service-banner small { margin-top: 0; }
+.service-banner button { padding: .45rem .85rem; }
 .panel { background: white; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 1rem; padding: clamp(1rem, 3vw, 1.5rem); box-shadow: 0 2px 8px #21384d0a; }
 .section-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: center; border-bottom: 1px solid var(--line); padding-bottom: .9rem; margin-bottom: 1.15rem; }
 .section-heading > div { display: flex; align-items: center; gap: .65rem; }

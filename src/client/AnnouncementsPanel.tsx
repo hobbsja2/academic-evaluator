@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { AnnouncementDraft, InstructorProfile } from "../shared/types";
 import { api, jsonInit } from "./api-client";
 import { CopyButton } from "./CopyButton";
+import { InterruptedNotice } from "./InterruptedNotice";
+import { useInterruptedWork } from "./interrupted-work";
 
 const MAX_RESUME_LENGTH = 20_000;
 const MAX_INTRODUCTION_LENGTH = 20_000;
@@ -77,6 +79,7 @@ export function AnnouncementsPanel({
   const [includeResume, setIncludeResume] = useState(true);
   const [announcement, setAnnouncement] = useState("");
   const [model, setModel] = useState("");
+  const interrupted = useInterruptedWork();
 
   const loadProfile = useCallback(async (targetCourseId: string) => {
     if (!targetCourseId) return;
@@ -119,6 +122,7 @@ export function AnnouncementsPanel({
   }
 
   async function saveProfile() {
+    interrupted.clear("announcement-profile");
     setBusy("announcement-profile");
     try {
       const { profile } = await api<{ profile: InstructorProfile }>(
@@ -129,11 +133,12 @@ export function AnnouncementsPanel({
         }));
       setProfileUpdatedAt(profile.updatedAt);
       onNotice({ kind: "success", text: "Reference material saved for this course. It will be reused for every module." });
-    } catch (error) { onError(error); } finally { setBusy(""); }
+    } catch (error) { interrupted.note("announcement-profile", "announcement-profile", error); onError(error); } finally { setBusy(""); }
   }
 
   async function generateAnnouncement() {
     if (!moduleTitle.trim() || !moduleOverview.trim()) return;
+    interrupted.clear("announcement");
     setBusy("announcement"); setAnnouncement("");
     try {
       const draft = await api<AnnouncementDraft>("/api/announcements/generate", jsonInit("POST", {
@@ -146,7 +151,7 @@ export function AnnouncementsPanel({
       }));
       setAnnouncement(draft.announcement); setModel(draft.model);
       onNotice({ kind: "success", text: "Draft announcement generated. Review and edit before posting to Canvas." });
-    } catch (error) { onError(error); } finally { setBusy(""); }
+    } catch (error) { interrupted.note("announcement", "announcement", error); onError(error); } finally { setBusy(""); }
   }
 
   async function copyAnnouncement(): Promise<boolean> {
@@ -218,6 +223,7 @@ export function AnnouncementsPanel({
           </button>
           {profileUpdatedAt && <span className="model-chip">Last saved {profileUpdatedAt.slice(0, 16).replace("T", " ")}</span>}
         </div>
+        <InterruptedNotice text={interrupted.textFor("announcement-profile")} />
       </section>
 
       <section className="panel" aria-labelledby="module-heading">
@@ -270,6 +276,7 @@ export function AnnouncementsPanel({
             Clear module
           </button>
         </div>
+        <InterruptedNotice text={interrupted.textFor("announcement")} />
         {announcement && <div className="discussion-reply">
           <div className="results-title">
             <div><p className="eyebrow">Draft — review before posting</p><h3>Opening announcement</h3></div>

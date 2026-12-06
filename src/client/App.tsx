@@ -11,7 +11,10 @@ import { CopyButton } from "./CopyButton";
 import { FeedbackIncorporationPanel, IncorporationList, type FinalReview } from "./FeedbackIncorporationPanel";
 import { FinalPaperControl } from "./FinalPaperControl";
 import { IntroVideoPanel } from "./IntroVideoPanel";
+import { InterruptedNotice } from "./InterruptedNotice";
+import { ServiceBanner } from "./ServiceBanner";
 import { ApiError, api, jsonInit } from "./api-client";
+import { useInterruptedWork } from "./interrupted-work";
 
 type Health = {
   status: string;
@@ -101,6 +104,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<"grading" | "discussions" | "announcements">("grading");
   const [discussionPost, setDiscussionPost] = useState("");
   const [discussionReply, setDiscussionReply] = useState("");
+  const interrupted = useInterruptedWork();
 
   const selectedCourse = courses.find((course) => course.id === courseId);
   // Display only. Every request body carries the pseudonym, never the name.
@@ -309,6 +313,7 @@ export default function App() {
 
   async function saveAssignmentDirections() {
     if (!selectedRubric?.id) return;
+    interrupted.clear("directions");
     setBusy("directions");
     try {
       const updated = await api<{ id: string; assignmentDirections: string | null }>(
@@ -319,7 +324,7 @@ export default function App() {
         index === Number(rubricIndex) ? { ...rubric, assignmentDirections: updated.assignmentDirections } : rubric));
       setAssignmentDirections(updated.assignmentDirections ?? "");
       setNotice({ kind: "success", text: "Assignment directions saved with this rubric version." });
-    } catch (error) { showError(error); } finally { setBusy(""); }
+    } catch (error) { interrupted.note("directions", "directions", error); showError(error); } finally { setBusy(""); }
   }
 
   // Pulls the discussion response and peer replies staged by the Canvas extension
@@ -360,13 +365,14 @@ export default function App() {
 
   async function saveGradingPolicy() {
     if (!selectedCourse) return;
+    interrupted.clear("grading-policy");
     setBusy("grading-policy");
     try {
       const updated = await api<Course>(`/api/courses/${selectedCourse.id}/grading-policy`,
         jsonInit("PUT", { gradingPolicy: gradingPolicy.trim() || null }));
       setCourses((current) => current.map((course) => course.id === updated.id ? updated : course));
       setNotice({ kind: "success", text: "Course grading policy saved. It applies to every run for this course." });
-    } catch (error) { showError(error); } finally { setBusy(""); }
+    } catch (error) { interrupted.note("grading-policy", "grading-policy", error); showError(error); } finally { setBusy(""); }
   }
 
   async function extractDocument(file: File | null) {
@@ -393,6 +399,9 @@ export default function App() {
 
   async function gradeSubmission() {
     if (!selectedRubric || !submissionText || (finalPaper && !pseudonym)) return;
+    interrupted.clear("grading");
+    // A new run replaces every criterion, so notes about saving the previous run's criteria no longer apply.
+    interrupted.clearPrefix("save-criterion-");
     setBusy("grading"); setResults([]); setAttachmentFindings([]); setAiUseAssessment(null);
     setGradingRunId(null); setAppliedAttachments([]); setFinalReview(null); setTimelinessUndetermined(false);
     const context = selectedRubric.id && selectedCourse && pseudonym.trim()
@@ -434,13 +443,14 @@ export default function App() {
           ? " No assignment files were sent to the grader — check that files are attached and have requirements text saved."
           : "";
       setNotice({ kind: "success", text: (context ? "Suggestions generated and saved as a reviewable run." : "Suggestions generated for review. This run was not persisted.") + applied });
-    } catch (error) { showError(error); } finally { setBusy(""); }
+    } catch (error) { interrupted.note("grading", "grading", error); showError(error); } finally { setBusy(""); }
   }
 
   // Persists a run that was generated without a pseudonym, so reviewing first and
   // deciding to keep it later does not require re-running local inference.
   async function saveRun() {
     if (!selectedRubric?.id || !selectedCourse || !pseudonym.trim() || !results.length) return;
+    interrupted.clear("save-run");
     setBusy("save-run");
     try {
       const response = await api<{ gradingRunId: string; results: GradeCriterionResult[] }>(
@@ -461,7 +471,7 @@ export default function App() {
       setResults(response.results);
       setGradingRunId(response.gradingRunId);
       setNotice({ kind: "success", text: `Run saved for ${studentLabel}. Individual criteria can now be approved and saved.` });
-    } catch (error) { showError(error); } finally { setBusy(""); }
+    } catch (error) { interrupted.note("save-run", "save-run", error); showError(error); } finally { setBusy(""); }
   }
 
   const updateResult = useCallback((index: number, patch: Partial<GradeCriterionResult>) => {
@@ -470,6 +480,8 @@ export default function App() {
 
   const saveResult = useCallback(async (index: number, resultToSave: GradeCriterionResult) => {
     if (!resultToSave.resultId) return;
+    const interruptedKey = `save-criterion-${index}`;
+    interrupted.clear(interruptedKey);
     setBusy(`save-${index}`);
     try {
       await api(`/api/grading/results/${resultToSave.resultId}`, jsonInit("PATCH", {
@@ -478,8 +490,8 @@ export default function App() {
         approvedExplanation: resultToSave.approvedExplanation,
       }));
       setNotice({ kind: "success", text: "Approved criterion saved." });
-    } catch (error) { showError(error); } finally { setBusy(""); }
-  }, []);
+    } catch (error) { interrupted.note(interruptedKey, "save-criterion", error); showError(error); } finally { setBusy(""); }
+  }, [interrupted.clear, interrupted.note]);
 
   const copyComment = useCallback(async (result: GradeCriterionResult): Promise<boolean> => {
     const text = result.approvedExplanation;
@@ -489,6 +501,7 @@ export default function App() {
 
   async function analyzeDiscussion() {
     if (!discussionPost.trim()) return;
+    interrupted.clear("discussion");
     setBusy("discussion"); setDiscussionReply("");
     try {
       const response = await api<{ model: string; response: string }>(
@@ -496,7 +509,7 @@ export default function App() {
       );
       setDiscussionReply(response.response); setModel(response.model);
       setNotice({ kind: "success", text: "Draft professor response generated. Review and edit before posting." });
-    } catch (error) { showError(error); } finally { setBusy(""); }
+    } catch (error) { interrupted.note("discussion", "discussion", error); showError(error); } finally { setBusy(""); }
   }
 
   async function copyDiscussionReply(): Promise<boolean> {
@@ -525,6 +538,7 @@ export default function App() {
           <button type="button" role="tab" aria-selected={activeTab === "discussions"} className={`tab ${activeTab === "discussions" ? "active" : ""}`} onClick={() => setActiveTab("discussions")}>Discussions</button>
           <button type="button" role="tab" aria-selected={activeTab === "announcements"} className={`tab ${activeTab === "announcements" ? "active" : ""}`} onClick={() => setActiveTab("announcements")}>Announcements</button>
         </nav>
+        <ServiceBanner />
         {notice && <div className={`notice ${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>{notice.text}</div>}
         {health && !health.database.configured && (
           <div className="notice info" role="status"><strong>Database is not configured.</strong> Fixture grading and document extraction remain available, but courses and saved edits require a database.</div>
@@ -548,6 +562,7 @@ export default function App() {
             <button className="primary large" type="button" disabled={!discussionPost.trim() || busy === "discussion"} onClick={() => void analyzeDiscussion()}>{busy === "discussion" ? "Analyzing locally…" : "Analyze"}</button>
             <button className="secondary large" type="button" disabled={(!discussionPost && !discussionReply) || busy === "discussion"} onClick={() => { setDiscussionPost(""); setDiscussionReply(""); }}>Clear</button>
           </div>
+          <InterruptedNotice text={interrupted.textFor("discussion")} />
           {discussionReply && <div className="discussion-reply">
             <div className="results-title"><div><p className="eyebrow">Draft — review before posting</p><h3>Suggested professor response</h3></div><span className="model-chip">Model: {model}</span></div>
             <textarea id="discussion-reply" rows={4} maxLength={2000} value={discussionReply} onChange={(event) => setDiscussionReply(event.target.value)} />
@@ -586,6 +601,7 @@ export default function App() {
                     </button>
                     <span>{selectedCourse.gradingPolicy ? "A policy is active for this course." : "No policy set."}</span>
                   </div>
+                  <InterruptedNotice text={interrupted.textFor("grading-policy")} />
                 </div>
                 <div className="retention-editor">
                   <label htmlFor="extended-end-date">Extend or correct course end date</label>
@@ -648,6 +664,7 @@ export default function App() {
                   <small>{assignmentDirections.length.toLocaleString()} / 50,000 characters. Review before grading. Directions help interpret deliverables but cannot create scoring criteria or override the rubric.</small>
                   <div className="directions-actions">
                     {selectedRubric.id ? <button type="button" className="secondary" disabled={busy === "directions"} onClick={() => void saveAssignmentDirections()}>{busy === "directions" ? "Saving…" : "Save directions"}</button> : <span>Edits apply to this browser session and grading request only.</span>}
+                    <InterruptedNotice text={interrupted.textFor("directions")} />
                   </div>
                 </div>
               </>}
@@ -721,6 +738,7 @@ export default function App() {
             <fieldset><legend>Grading backend</legend><label className="switch-row"><input type="radio" name="gradingBackend" value="ollama" checked={gradingBackend === "ollama"} onChange={() => setGradingBackend("ollama")} /><span>Local Ollama</span></label><label className="switch-row"><input type="radio" name="gradingBackend" value="claude" checked={gradingBackend === "claude"} onChange={() => setGradingBackend("claude")} /><span>Claude Haiku (cloud)</span></label><p className={gradingBackend === "claude" ? "enabled-note" : "disabled-note"}>{gradingBackend === "claude" ? "Cloud: grading sent to Anthropic. Requires ANTHROPIC_API_KEY in server .env." : "Local: all grading runs on your machine via Ollama. No data leaves."}</p></fieldset>
           </div>
           <button className="primary large" type="button" disabled={!selectedRubric || !submissionText || busy === "grading" || (finalPaper && !pseudonym)} onClick={() => void gradeSubmission()}>{busy === "grading" ? (gradingBackend === "claude" ? "Grading with Claude…" : "Grading locally…") : "Generate grading suggestions"}</button>
+          <InterruptedNotice text={interrupted.textFor("grading")} />
           {(!selectedRubric || !submissionText) && <small>Choose a rubric and extract a document to continue.</small>}
           {history.length > 0 && <div className="history-list" aria-label="Saved grading records">
             <h3>Saved records for {studentLabel}</h3>
@@ -765,6 +783,7 @@ export default function App() {
                 onClick={() => void saveRun()}>
                 {busy === "save-run" ? "Saving…" : "Save run for this student"}
               </button>
+              <InterruptedNotice text={interrupted.textFor("save-run")} />
             </div>
           </> : <p className="warning-text">This run used a fixture or unsaved rubric, so it cannot be persisted. Capture the rubric from Canvas to enable saving.</p>}
         </section>}
@@ -781,6 +800,7 @@ export default function App() {
               index={index}
               criterion={selectedRubric?.criteria.find((item) => item.sourceId === result.criterionId)}
               isSaving={busy === `save-${index}`}
+              interruptedText={interrupted.textFor(`save-criterion-${index}`)}
               onUpdate={updateResult}
               onSave={saveResult}
               onCopy={copyComment}
@@ -845,13 +865,14 @@ type ResultCardProps = {
   index: number;
   criterion: import("../shared/types").NormalizedCriterion | undefined;
   isSaving: boolean;
+  interruptedText: string | null;
   onUpdate: (index: number, patch: Partial<GradeCriterionResult>) => void;
   onSave: (index: number, result: GradeCriterionResult) => void;
   onCopy: (result: GradeCriterionResult) => Promise<boolean>;
 };
 
 const ResultCard = React.memo(function ResultCard({
-  result, index, criterion, isSaving, onUpdate, onSave, onCopy
+  result, index, criterion, isSaving, interruptedText, onUpdate, onSave, onCopy
 }: ResultCardProps) {
   return (
     <article className="result-card">
@@ -895,6 +916,7 @@ const ResultCard = React.memo(function ResultCard({
             onClick={() => onSave(index, result)}>
             {isSaving ? "Saving…" : "Save approved edits"}
           </button>
+          <InterruptedNotice text={interruptedText} />
         </div>
         {!result.resultId && <small>Not saved yet. Use <strong>Keep this run</strong> above to store it against a student; approved edits can then be saved without regrading.</small>}
       </div>

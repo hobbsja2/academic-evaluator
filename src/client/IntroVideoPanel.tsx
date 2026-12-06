@@ -5,6 +5,7 @@ import {
   processStagedVideo, processUploadedVideo
 } from "./intro-video-api";
 import { CopyButton } from "./CopyButton";
+import { interruptedText } from "./interrupted-work";
 
 // Measured on this laptop: a 6:41 video took about 1.5 minutes end to end (small.en, CPU).
 const TYPICAL_MINUTES_FOR_LONG_VIDEO = 2;
@@ -155,8 +156,9 @@ function useVideoProcessing(onNotice: (notice: NoticeInput) => void): Processing
       if (error instanceof IntroVideoCancelledError) {
         setMessage({ kind: "info", text: "Cancelled." });
       } else {
-        setMessage({ kind: "error", text: errorText(error) });
-        onNotice({ kind: "error", text: `Introduction video: ${errorText(error)}` });
+        const text = interruptedText(source === "upload" ? "intro-video-upload" : "intro-video-capture", error) ?? errorText(error);
+        setMessage({ kind: "error", text });
+        onNotice({ kind: "error", text: `Introduction video: ${text}` });
       }
     } finally {
       abortRef.current = null;

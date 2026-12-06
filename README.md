@@ -23,7 +23,22 @@ npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. The API listens only on `127.0.0.1:8787`. Grading a full-page submission against a large rubric on a CPU-only computer can take several minutes (around 3–4 minutes is normal); papers longer than about four pages can take 8–15 minutes because generation slows as the context fills. The default local inference timeout is 20 minutes and can be adjusted with `OLLAMA_TIMEOUT_MS` (30,000–1,800,000 milliseconds). A timeout is reported once rather than retried. Each run also returns an advisory AI-use score from 0 (more likely than not written solely by the student) to 10 (heavy AI use). The server keeps only model indicators whose quote appears verbatim in the submission and adds a repeatable stock-phrase scan. The score is saved with the run, is never evidence of misconduct, and never changes rubric points. The grading context window defaults to 16,384 tokens (about a 10-page paper) and can be adjusted with `OLLAMA_GRADING_NUM_CTX` (8,192–131,072); a submission that still does not fit returns a clear "too long" error instead of a retry. Model output is bounded so a submission cannot cause runaway generation. Known service errors are shown safely in the UI, while unexpected server errors remain masked.
+Open `http://localhost:5173`. Vite listens on `::1` only, so `127.0.0.1:5173` does not answer. The API listens only on `127.0.0.1:8787`.
+
+`npm run dev` starts a small supervisor (`scripts/dev-supervisor.ts`) that runs the API and Vite for you. It logs every stop of either one with its exit code and what the code means, and it starts a stopped child again after one second. If the API stops 5 times within 60 seconds, the supervisor stops trying and waits for you. It also restarts the API when you edit a file in `src/server` or `src/shared`. The same log lines go to the console and to `logs/dev-supervisor.log`, which is kept out of Git. When the file is over 5 MB at startup, it is renamed to `dev-supervisor.log.1` and a new one begins.
+
+When the API stops, a notice appears at the top of the page:
+
+- "The local service stopped. Restarting it now…" while the supervisor brings it back.
+- "The local service is running again." once it answers, which hides itself after 5 seconds.
+- "The local service stopped and could not restart on its own." after 5 stops in a minute, or when the API has not started listening 60 seconds after it was started. Select **Restart service** to start it again.
+- "The local service is not responding. Restart the dev server (npm run dev)." when the supervisor itself is gone, for example after its terminal was closed. Run `npm run dev` again.
+
+The notice also shows how the service last stopped, for example "Last stop: native crash, 10:56 PM", "Last stop: did not start listening within 60 s, 10:56 PM", or "Last stop: restarted by the supervisor, 10:56 PM" after an edit or a Restart service. If a request was cut off by the stop, a message next to the button you selected says whether the work may have been lost and what to check before trying again.
+
+The ports come from `.env` or the environment: `PORT` for the API (default 8787), `SUPERVISOR_PORT` for the supervisor's local control endpoint (default 8786), and `UI_PORT` for Vite (default 5173). `SUPERVISOR_LOG_FILE` moves the log file. Press Ctrl+C once to stop everything; the supervisor waits up to 3 seconds for the API and Vite to stop, then ends any that are still running. `npm start`, `npm run dev:client` and `npm run dev:server` work as before and do not use the supervisor.
+
+Grading a full-page submission against a large rubric on a CPU-only computer can take several minutes (around 3–4 minutes is normal); papers longer than about four pages can take 8–15 minutes because generation slows as the context fills. The default local inference timeout is 20 minutes and can be adjusted with `OLLAMA_TIMEOUT_MS` (30,000–1,800,000 milliseconds). A timeout is reported once rather than retried. Each run also returns an advisory AI-use score from 0 (more likely than not written solely by the student) to 10 (heavy AI use). The server keeps only model indicators whose quote appears verbatim in the submission and adds a repeatable stock-phrase scan. The score is saved with the run, is never evidence of misconduct, and never changes rubric points. The grading context window defaults to 16,384 tokens (about a 10-page paper) and can be adjusted with `OLLAMA_GRADING_NUM_CTX` (8,192–131,072); a submission that still does not fit returns a clear "too long" error instead of a retry. Model output is bounded so a submission cannot cause runaway generation. Known service errors are shown safely in the UI, while unexpected server errors remain masked.
 
 ## Canvas extension
 
