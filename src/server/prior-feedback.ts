@@ -31,9 +31,7 @@ type PriorCriterion = {
   approvedExplanation: string;
 };
 
-// Explanation cap for every run after the newest one. The newest run's cap is
-// derived from the remaining budget instead, so it always fits.
-const OLDER_RUN_EXPLANATION_CHARS = 400;
+// Floor for one criterion's explanation, so a run with many criteria still says something.
 const MINIMUM_EXPLANATION_CHARS = 80;
 
 function budgetFor(backend: GradingBackend): number {
@@ -93,30 +91,39 @@ async function fetchCriteria(runIds: string[]): Promise<Map<string, PriorCriteri
 }
 
 /**
- * Assembles the prompt block newest run first. The newest run is always included,
- * with its explanations capped so it fits the budget by construction; older runs
- * are all-or-nothing and the first overflow stops assembly.
+ * Formats a run so it fits within `share` characters, cutting each criterion's
+ * explanation evenly. Never cuts below MINIMUM_EXPLANATION_CHARS.
+ */
+function fitRun(run: PriorRun, criteria: PriorCriterion[], share: number): string {
+  const fullLength = Math.max(...criteria.map((criterion) => criterion.approvedExplanation.trim().length));
+  const fixedLength = formatRun(run, criteria, 0).length;
+  const available = Math.floor((share - fixedLength) / criteria.length);
+  const perCriterionChars = Math.min(fullLength, Math.max(MINIMUM_EXPLANATION_CHARS, available));
+  return formatRun(run, criteria, perCriterionChars);
+}
+
+/**
+ * Assembles the prompt block newest run first. The budget is split evenly across
+ * the runs that have criteria, so older feedback is represented as fully as the
+ * newest. A run is dropped only if even its minimum-length form would overflow.
  */
 function assemble(runs: PriorRun[], criteriaByRun: Map<string, PriorCriterion[]>, budget: number): PriorFeedbackBlock {
+  const gradedRuns = runs.filter((run) => (criteriaByRun.get(run.id) ?? []).length > 0);
+  const separatorChars = 2 * Math.max(0, gradedRuns.length - 1);
+  const share = Math.floor((budget - separatorChars) / Math.max(1, gradedRuns.length));
   const sections: string[] = [];
   const usedRuns: PriorFeedbackRunLabel[] = [];
   let used = 0;
   let truncated = false;
-  for (const run of runs) {
-    const criteria = criteriaByRun.get(run.id) ?? [];
-    if (!criteria.length) continue;
-    const isNewest = sections.length === 0;
-    const perCriterionChars = isNewest
-      ? Math.max(MINIMUM_EXPLANATION_CHARS, Math.floor(budget / Math.max(1, criteria.length)))
-      : OLDER_RUN_EXPLANATION_CHARS;
-    const section = formatRun(run, criteria, perCriterionChars);
-    if (!isNewest && used + section.length > budget) {
+  for (const run of gradedRuns) {
+    const section = fitRun(run, criteriaByRun.get(run.id) ?? [], share);
+    if (sections.length > 0 && used + section.length > budget) {
       truncated = true;
       break;
     }
     sections.push(section);
     usedRuns.push(labelFor(run));
-    used += section.length;
+    used += section.length + 2;
   }
   return { text: sections.join("\n\n").trim(), runCount: usedRuns.length, truncated, runs: usedRuns };
 }
