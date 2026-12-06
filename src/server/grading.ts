@@ -13,7 +13,7 @@ import {
 } from "./ai-use-assessment.js";
 import { loadAttachmentSnapshots } from "./attachments.js";
 import { STUDENT_COMMENT_RULE, isSentenceCountInRange, tidyStudentComment } from "./comment-style.js";
-import { config } from "./config.js";
+import { config, ollamaCloudModelProblem } from "./config.js";
 import { getDatabase, withTransaction } from "./db.js";
 import { HttpError } from "./errors.js";
 import {
@@ -545,6 +545,9 @@ async function callOllama(
         // 300s headersTimeout regardless of OLLAMA_TIMEOUT_MS. Streaming delivers
         // headers immediately so long rubrics can exceed five minutes.
         stream: true,
+        // Thinking models (Gemma 4, Qwen 3.5) ignore /no_think; without this, hidden
+        // reasoning uses up num_predict and the JSON comes back empty or truncated.
+        think: false,
         format: buildOllamaFormat({
           criterionCount: modelCriteria.length, requirementCount: countRequirements(context.attachments),
           wholePoints: allWholePoints(body.rubric.criteria), includeIncorporation: context.priorFeedback !== null
@@ -955,6 +958,9 @@ router.post("/", async (request, response) => {
   // Client-chosen backend takes precedence; falls back to server default from .env.
   const backend: GradingBackend = body.backend ?? config.gradingBackend;
   const modelName = backend === "claude" ? config.anthropicModel : config.ollamaModel;
+  // Refused before the submission, attachments or prior feedback are loaded.
+  const cloudProblem = backend === "ollama" ? ollamaCloudModelProblem(config.ollamaModel, "Grading suggestions") : null;
+  if (cloudProblem) throw new HttpError(503, cloudProblem);
   const context = await loadPromptContext(body, backend);
   const { attachments, gradingPolicy } = context;
   let modelResponse: ModelResponse | null = null;

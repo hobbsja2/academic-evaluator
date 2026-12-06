@@ -69,6 +69,19 @@ if (!localHosts.has(ollamaUrl.hostname)) {
   throw new Error("OLLAMA_BASE_URL must use a loopback host; cloud model calls are disabled");
 }
 
+// Ollama routes models tagged like "gpt-oss:120b-cloud" or "name:cloud" to ollama.com,
+// even through the loopback daemon above, so the URL check alone does not keep data local.
+const OLLAMA_CLOUD_MODEL_PATTERN = /-cloud|:cloud/;
+
+/**
+ * Why this Ollama model tag would send data off this computer, or null for a local tag.
+ * Checked per request so a cloud tag refuses only the Ollama features, not the server.
+ */
+export function ollamaCloudModelProblem(model: string, feature: string): string | null {
+  if (!OLLAMA_CLOUD_MODEL_PATTERN.test(model.toLowerCase())) return null;
+  return `The configured Ollama model is a cloud model (OLLAMA_MODEL). ${feature} must stay on this computer; set a local model.`;
+}
+
 // Relative tool paths resolve against the repository root, not the shell's cwd.
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const defaultVenvPython = process.platform === "win32"

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import type { DiscussionTimeliness, StagedDiscussionSubmission } from "../shared/types.js";
 import { PROFESSOR_VOICE_RULE, replaceDashPunctuation } from "./comment-style.js";
-import { config } from "./config.js";
+import { config, ollamaCloudModelProblem } from "./config.js";
 import { requireActiveCourseSelection } from "./courses.js";
 import { HttpError } from "./errors.js";
 import { writeStructuredLog } from "./logger.js";
@@ -268,6 +268,8 @@ STUDENT POST:\n${postText}`;
 
 router.post("/analyze", async (request, response) => {
   const { postText } = requestSchema.parse(request.body);
+  const cloudProblem = ollamaCloudModelProblem(config.ollamaModel, "Discussion replies");
+  if (cloudProblem) throw new HttpError(503, cloudProblem);
   let ollamaResponse: Response;
   try {
     ollamaResponse = await fetch(`${config.ollamaBaseUrl}/api/chat`, {
@@ -276,6 +278,8 @@ router.post("/analyze", async (request, response) => {
       body: JSON.stringify({
         model: config.ollamaModel,
         stream: false,
+        // Thinking models (Gemma 4, Qwen 3.5) otherwise spend the token budget on hidden reasoning.
+        think: false,
         messages: [
           { role: "system", content: "You are a supportive university professor. Reply in 2 to 3 sentences of plain text only." },
           { role: "user", content: promptFor(postText) }

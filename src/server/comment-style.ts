@@ -127,6 +127,16 @@ export function replaceDashPunctuation(text: string): DashCleanup {
   return { text: output + text.slice(cursor), replacements };
 }
 
+/**
+ * Removes reasoning blocks a local model may leak into plain-text output: Qwen's
+ * <think>...</think> and Gemma 4's <|channel>thought ... <channel|>.
+ */
+export function stripModelReasoning(text: string): string {
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<\|channel>thought[\s\S]*?<channel\|>/gi, "");
+}
+
 /** Counts sentences, ignoring periods in common abbreviations and decimals. */
 export function countSentences(text: string): number {
   const masked = text
